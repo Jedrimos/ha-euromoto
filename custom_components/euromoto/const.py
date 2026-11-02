@@ -87,9 +87,13 @@ COUNTRY_HINTS: dict[str, str] = {
     "Most": "CZ",
 }
 
-# Hardcoded 2026 IDM season calendar – used when website is unreachable.
-# Source: https://idm.de/2025/09/27/idm-der-terminkalender-fuer-2026-steht-fest/
-CALENDAR_FALLBACK_2026: list[dict[str, str]] = [
+# Hardcoded season calendar - last resort only, used when euromoto.racing can't
+# be scraped at all. NOT auto-updated: once this season is over, every date here
+# is in the past (fetch_calendar() in scraper.py logs a WARNING when that's
+# detected). Update the list below when the next season's calendar is announced -
+# the symbol name itself never needs to change, only its contents.
+# Last updated for: 2026 season. Source: https://idm.de/2025/09/27/idm-der-terminkalender-fuer-2026-steht-fest/
+CALENDAR_FALLBACK: list[dict[str, str]] = [
     {"name": "Sachsenring",       "start": "2026-05-08", "end": "2026-05-10", "country": "DE", "slug": "sachsenring"},
     {"name": "Brünn",             "start": "2026-05-29", "end": "2026-05-31", "country": "CZ", "slug": "bruenn"},
     {"name": "Autodrom Most",     "start": "2026-06-26", "end": "2026-06-28", "country": "CZ", "slug": "most"},
@@ -112,7 +116,8 @@ UPDATE_INTERVAL_RACE_MINUTES = 30
 # day: "friday" | "saturday" | "sunday"
 # ---------------------------------------------------------------------------
 
-# Sachsenring 2026 (08.–10.05.2026) – used as generic fallback
+# Sachsenring (08.–10.05.2026) – generic last-resort fallback for any track
+# with no track-specific schedule in SCHEDULES_BY_SLUG below
 SCHEDULE_FALLBACK: list[dict] = [
     # ── FRIDAY ───────────────────────────────────────────────────────────────
     {"day": "friday",   "time_start": "08:00", "time_end": "08:30", "session": "FP1",   "cls": "Supersport",  "race": False},
@@ -164,9 +169,12 @@ SCHEDULE_FALLBACK: list[dict] = [
     {"day": "sunday",   "time_start": "16:50", "time_end": "17:20", "session": "Race 2",  "cls": "ZX-6R Cup",   "race": True},
 ]
 
-# Brünn / Brno (Creditas Autodrom) 2026 – 29.–31.05.2026
-# Source: euromoto.racing (screenshots confirmed)
-SCHEDULE_BRUENN_2026: list[dict] = [
+# Brünn / Brno (Creditas Autodrom) - last-resort fallback session times for
+# this track, keyed in SCHEDULES_BY_SLUG below. Exact start times drift a bit
+# year to year, but the session running order is a reasonable approximation
+# even when stale. Last confirmed: 2026 season (29.-31.05.2026), via
+# euromoto.racing screenshots.
+SCHEDULE_BRUENN: list[dict] = [
     # ── FRIDAY 29.05.2026 ─────────────────────────────────────────────────────
     {"day": "friday",   "time_start": "09:00", "time_end": "09:20", "session": "FP1",   "cls": "Twin Cup",              "race": False},
     {"day": "friday",   "time_start": "09:25", "time_end": "09:50", "session": "FP1",   "cls": "Pro Superstock Cup",    "race": False},
@@ -222,7 +230,7 @@ SCHEDULE_BRUENN_2026: list[dict] = [
 # Per-track hardcoded schedules – keyed by URL slug from euromoto.racing/strecke/<slug>/
 SCHEDULES_BY_SLUG: dict[str, list[dict]] = {
     "sachsenring": SCHEDULE_FALLBACK,
-    "bruenn":      SCHEDULE_BRUENN_2026,
+    "bruenn":      SCHEDULE_BRUENN,
 }
 
 # Known track GPS coordinates (lat, lon) for weather lookup

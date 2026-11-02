@@ -13,7 +13,7 @@ from bs4 import BeautifulSoup
 
 from .const import (
     BASE_URL,
-    CALENDAR_FALLBACK_2026,
+    CALENDAR_FALLBACK,
     CALENDAR_URL,
     COUNTRY_HINTS,
     MYLAPS_EVENT_IDS,
@@ -406,7 +406,7 @@ class EuroMotoScraper:
                     "Calendar scrape returned no events AND the hardcoded fallback "
                     "(season %d) is entirely in the past - euromoto.racing scraping "
                     "is likely broken (site layout changed?) or next season's "
-                    "calendar isn't published yet. Update CALENDAR_FALLBACK_2026 in "
+                    "calendar isn't published yet. Update CALENDAR_FALLBACK in "
                     "const.py once the new season is announced.",
                     events[0].date_start.year if events else 0,
                 )
@@ -876,9 +876,9 @@ def _parse_calendar(html: str) -> list[TrackEvent]:
 
 
 def _calendar_fallback() -> list[TrackEvent]:
-    """Return hardcoded 2026 calendar as TrackEvent list."""
+    """Return the hardcoded last-known-season calendar as TrackEvent list."""
     events: list[TrackEvent] = []
-    for entry in CALENDAR_FALLBACK_2026:
+    for entry in CALENDAR_FALLBACK:
         start = datetime.strptime(entry["start"], "%Y-%m-%d")
         end = datetime.strptime(entry["end"], "%Y-%m-%d")
         slug = entry["slug"]

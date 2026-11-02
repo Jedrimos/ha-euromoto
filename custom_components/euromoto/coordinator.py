@@ -116,6 +116,7 @@ class EuroMotoCoordinator(DataUpdateCoordinator[EuroMotoData]):
         self._session: aiohttp.ClientSession | None = None
         self._track_details_cache: dict[str, dict[str, Any]] = {}
         self._rider_entries_cache: list[dict[str, Any]] | None = None
+        self._cache_year: int | None = None
         self._live_timing: EuroMotoLiveTiming | None = None
         super().__init__(
             hass,
@@ -158,6 +159,22 @@ class EuroMotoCoordinator(DataUpdateCoordinator[EuroMotoData]):
         scraper = EuroMotoScraper(session)
         pdf_parser = EuroMotoPdfParser(session)
         year = dt.date.today().year
+
+        # Rider rosters and track facts are cached across refreshes to cut HTTP
+        # load, but HA can run for months without a restart - if nothing ever
+        # invalidated them, they'd keep serving the previous season's data
+        # forever once the calendar year rolls over. Reset both caches the
+        # first update cycle of a new year so they re-fetch fresh.
+        if self._cache_year != year:
+            if self._cache_year is not None:
+                _LOGGER.info(
+                    "Season rollover detected (%d → %d) - clearing track details "
+                    "and rider entries caches for a fresh fetch",
+                    self._cache_year, year,
+                )
+            self._track_details_cache.clear()
+            self._rider_entries_cache = None
+            self._cache_year = year
 
         try:
             calendar = await scraper.fetch_calendar()

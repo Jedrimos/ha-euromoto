@@ -72,7 +72,8 @@ from typing import Generic, TypeVar as _TV
 _T = _TV("_T")
 
 class _GenericBase(Generic[_T]):
-    pass
+    def __init__(self, *args, **kwargs) -> None:
+        pass
 
 _ha_coordinator = sys.modules["homeassistant.helpers.update_coordinator"]
 _ha_coordinator.DataUpdateCoordinator = _GenericBase  # type: ignore[assignment]
