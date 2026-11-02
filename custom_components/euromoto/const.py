@@ -43,14 +43,19 @@ PDF_BASE_URL = "https://results.bike-promotion.com/Results/Championship%20scores
 # round folder name embeds the exact race weekend dates.
 OFFICIAL_RESULTS_URL = "https://results.bike-promotion.com/Results/Official%20results/01%20EURO%20MOTO"
 
-# MyLaps event IDs for each IDM round (from results.bike-promotion.com/?mylaps=type,event,eventid,X)
-# Used to fetch live session schedule from the results server.
-# Update these IDs each season by checking the results page.
-MYLAPS_EVENT_IDS: dict[str, int] = {
-    "sachsenring":  3496488,
-    "most":         3575802,
-    "nuerburgring": 3687531,
-    # Other 2026 IDs TBD – will be discovered automatically via the results index
+# MyLaps event IDs for each round (from results.bike-promotion.com/?mylaps=type,event,eventid,X),
+# keyed by season year then track slug. A track's event ID is NEW every year
+# (same slug, different id) - without the year key, a hardcoded or
+# auto-discovered id from a past season would silently keep being reused for
+# the same track next year, fetching last year's schedule/sessions with no
+# error since the old id is still a perfectly valid (just wrong-year) event.
+MYLAPS_EVENT_IDS: dict[int, dict[str, int]] = {
+    2026: {
+        "sachsenring":  3496488,
+        "most":         3575802,
+        "nuerburgring": 3687531,
+        # Other 2026 IDs TBD – will be discovered automatically via the results index
+    },
 }
 # Confirmed against results.bike-promotion.com's own file browser: a single
 # continuously-updated cumulative standings PDF per class lives directly under

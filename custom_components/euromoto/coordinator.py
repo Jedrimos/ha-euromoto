@@ -275,7 +275,7 @@ class EuroMotoCoordinator(DataUpdateCoordinator[EuroMotoData]):
             slug = _track_slug(current_event) or ""
             try:
                 # 1. MyLaps results server (structured data, most reliable)
-                schedule = await scraper.fetch_schedule_mylaps(slug)
+                schedule = await scraper.fetch_schedule_mylaps(slug, year)
                 if not _is_valid_schedule(schedule):
                     schedule = []
             except Exception as exc:

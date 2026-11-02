@@ -396,8 +396,22 @@ class EuroMotoScraper:
             except Exception as exc:
                 _LOGGER.error("Error parsing calendar: %s", exc)
         if not events:
-            _LOGGER.info("Calendar scrape returned no events – using hardcoded 2026 fallback")
             events = _calendar_fallback()
+            if all(e.date_end.date() < datetime.now().date() for e in events):
+                # Every hardcoded fallback event is in the past - this is no
+                # longer a usable "next race" source, just the last season we
+                # know about. Surface it loudly instead of silently returning
+                # a calendar that looks like "no races ever again".
+                _LOGGER.warning(
+                    "Calendar scrape returned no events AND the hardcoded fallback "
+                    "(season %d) is entirely in the past - euromoto.racing scraping "
+                    "is likely broken (site layout changed?) or next season's "
+                    "calendar isn't published yet. Update CALENDAR_FALLBACK_2026 in "
+                    "const.py once the new season is announced.",
+                    events[0].date_start.year if events else 0,
+                )
+            else:
+                _LOGGER.info("Calendar scrape returned no events – using hardcoded fallback")
         return events
 
     async def fetch_track_details(self, slug: str) -> dict[str, Any]:
@@ -460,27 +474,32 @@ class EuroMotoScraper:
                 _LOGGER.debug("Schedule parse failed for %s at %s: %s", event.name, url, exc)
         return []
 
-    async def fetch_schedule_mylaps(self, slug: str) -> list[dict[str, Any]]:
+    async def fetch_schedule_mylaps(self, slug: str, year: int) -> list[dict[str, Any]]:
         """Fetch session schedule from results.bike-promotion.com MyLaps system.
 
-        Tries the known event ID first, then probes the results index to discover
-        the event ID automatically.  Returns [] if nothing useful is found.
+        Tries the known event ID for this season first, then probes the results
+        index to discover it automatically.  Returns [] if nothing useful is found.
         """
-        event_id = MYLAPS_EVENT_IDS.get(slug)
+        event_id = MYLAPS_EVENT_IDS.get(year, {}).get(slug)
         if not event_id:
-            event_id = await self._discover_mylaps_event_id(slug)
+            event_id = await self._discover_mylaps_event_id(slug, year)
         if not event_id:
             return []
         return await self._fetch_mylaps_sessions(event_id)
 
-    async def _discover_mylaps_event_id(self, slug: str) -> int | None:
-        """Try to find the MyLaps event ID for a track slug from the results index."""
+    async def _discover_mylaps_event_id(self, slug: str, year: int) -> int | None:
+        """Try to find this season's MyLaps event ID for a track slug from the
+        results index. The index lists events from multiple seasons, so a
+        slug-only match could otherwise land on a past year's event for the
+        same track - prefer a link whose text/href also mentions the year."""
         index_url = f"{RESULTS_BASE_URL}/"
         html = await self._get(index_url)
         if not html:
             return None
         soup = BeautifulSoup(html, "html.parser")
         slug_lower = slug.lower().replace("-", "").replace("_", "")
+        year_str = str(year)
+        candidates: list[tuple[bool, int]] = []  # (year_matches, event_id)
         for a in soup.find_all("a", href=True):
             href: str = a["href"]
             text = a.get_text(strip=True).lower().replace(" ", "").replace("-", "")
@@ -488,11 +507,20 @@ class EuroMotoScraper:
                 import re as _re
                 m = _re.search(r"eventid[,=](\d+)", href)
                 if m:
-                    eid = int(m.group(1))
-                    MYLAPS_EVENT_IDS[slug] = eid  # cache for this session
-                    _LOGGER.debug("Discovered MyLaps event ID %d for %s", eid, slug)
-                    return eid
-        return None
+                    year_matches = year_str in text or year_str in href
+                    candidates.append((year_matches, int(m.group(1))))
+
+        if not candidates:
+            return None
+        # Prefer a candidate whose text/href actually names this year
+        candidates.sort(key=lambda c: c[0], reverse=True)
+        year_matched, eid = candidates[0]
+        MYLAPS_EVENT_IDS.setdefault(year, {})[slug] = eid  # cache for this session
+        _LOGGER.debug(
+            "Discovered MyLaps event ID %d for %s %d (year confirmed in link: %s)",
+            eid, slug, year, year_matched,
+        )
+        return eid
 
     async def _fetch_mylaps_sessions(self, event_id: int) -> list[dict[str, Any]]:
         """Fetch sessions list for a MyLaps event ID and parse into schedule format."""

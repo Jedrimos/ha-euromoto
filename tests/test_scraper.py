@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.euromoto.const import OFFICIAL_RESULTS_URL
+from custom_components.euromoto.const import MYLAPS_EVENT_IDS, OFFICIAL_RESULTS_URL, RESULTS_BASE_URL
 from custom_components.euromoto.scraper import (
     EuroMotoScraper,
     _calendar_fallback,
@@ -275,3 +275,75 @@ class TestGridDiscovery:
         url = await scraper.discover_grid_pdf_url(1, "Superbike", 2026)
 
         assert url is None
+
+
+class TestMylapsEventIdYearScoping:
+    """Regression tests: a track's MyLaps event id is new every season, so the
+    cache/discovery must be keyed by year - otherwise a hardcoded or
+    previously-discovered id for one year keeps being silently reused the
+    next year, fetching last season's sessions with no error."""
+
+    def _scraper_with_pages(self, pages: dict[str, str]) -> EuroMotoScraper:
+        scraper = EuroMotoScraper(session=None)
+
+        async def fake_get(url: str) -> str | None:
+            return pages.get(url)
+
+        scraper._get = fake_get
+        return scraper
+
+    def setup_method(self):
+        # MYLAPS_EVENT_IDS is a module-level cache mutated by discovery -
+        # snapshot and restore it so tests don't leak state into each other.
+        self._saved = {k: dict(v) for k, v in MYLAPS_EVENT_IDS.items()}
+
+    def teardown_method(self):
+        MYLAPS_EVENT_IDS.clear()
+        MYLAPS_EVENT_IDS.update(self._saved)
+
+    @pytest.mark.asyncio
+    async def test_hardcoded_id_for_wrong_year_is_not_used(self):
+        """sachsenring is hardcoded for 2026 only - a 2027 lookup must fall
+        through to discovery instead of silently reusing the 2026 event id."""
+        MYLAPS_EVENT_IDS.clear()
+        MYLAPS_EVENT_IDS[2026] = {"sachsenring": 3496488}
+        scraper = self._scraper_with_pages({f"{RESULTS_BASE_URL}/": "<html></html>"})
+
+        # Discovery finds nothing in this empty index, but the point is that
+        # it was reached at all instead of short-circuiting on the 2026 id.
+        rows = await scraper.fetch_schedule_mylaps("sachsenring", 2027)
+
+        assert rows == []
+        assert "sachsenring" not in MYLAPS_EVENT_IDS.get(2027, {})
+
+    @pytest.mark.asyncio
+    async def test_discovery_prefers_link_mentioning_the_requested_year(self):
+        """The results index can list the same track across multiple seasons -
+        discovery must prefer the candidate whose link text/href names the
+        requested year over one that doesn't."""
+        MYLAPS_EVENT_IDS.clear()
+        index_html = (
+            '<a href="/?mylaps=type,event,eventid,1111111">Sachsenring 2026</a>'
+            '<a href="/?mylaps=type,event,eventid,2222222">Sachsenring 2027</a>'
+        )
+        scraper = self._scraper_with_pages({f"{RESULTS_BASE_URL}/": index_html})
+
+        event_id = await scraper._discover_mylaps_event_id("sachsenring", 2027)
+
+        assert event_id == 2222222
+        assert MYLAPS_EVENT_IDS[2027]["sachsenring"] == 2222222
+        # Must not pollute a different year's cache entry
+        assert "sachsenring" not in MYLAPS_EVENT_IDS.get(2026, {})
+
+    @pytest.mark.asyncio
+    async def test_fetch_schedule_mylaps_rediscovers_for_a_new_year(self):
+        """fetch_schedule_mylaps(slug, year) must look up the year-scoped cache,
+        not a flat slug-only one, so a new season triggers fresh discovery."""
+        MYLAPS_EVENT_IDS.clear()
+        MYLAPS_EVENT_IDS[2026] = {"sachsenring": 3496488}
+        index_html = '<a href="/?mylaps=type,event,eventid,9999999">Sachsenring 2027</a>'
+        scraper = self._scraper_with_pages({f"{RESULTS_BASE_URL}/": index_html})
+
+        discovered = await scraper._discover_mylaps_event_id("sachsenring", 2027)
+
+        assert discovered == 9999999  # not the stale 2026 id 3496488
