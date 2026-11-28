@@ -1,0 +1,140 @@
+name: Release
+
+# Every push to main (i.e. every merged PR) checks the version in manifest.json.
+# If no tag "v<version>" exists yet - and only after tests, lint and the HACS
+# validation passed on this exact commit - a GitHub release is created with:
+#   • tag v<version> on the merged commit
+#   • release notes taken from the matching CHANGELOG.md section
+#   • euromoto.zip (used by HACS via "zip_release" in hacs.json)
+# The version bump itself stays a deliberate, manual step in manifest.json.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "custom_components/**"
+      - "CHANGELOG.md"
+      - "hacs.json"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      exists: ${{ steps.version.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION=$(jq -r .version custom_components/euromoto/manifest.json)
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::manifest.json version '$VERSION' is not semver"
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "Tag $TAG already exists – nothing to release."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  tests:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements_test.txt
+
+      - name: Run tests
+        run: |
+          pip install -r requirements_test.txt
+          pytest -q
+
+      - name: Lint
+        run: |
+          pip install ruff
+          ruff check custom_components/euromoto/ --select E,W,F --ignore E501
+
+  hassfest:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  release:
+    needs: [version, tests, hassfest]
+    if: needs.version.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build release notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found && /^---[[:space:]]*$/ { next }
+            found { print }
+          ' CHANGELOG.md > RELEASE_NOTES.md
+          if [ ! -s RELEASE_NOTES.md ] || ! grep -q '[^[:space:]]' RELEASE_NOTES.md; then
+            echo "::warning::No CHANGELOG.md section for $VERSION – using a generic note"
+            echo "Release $VERSION" > RELEASE_NOTES.md
+          fi
+          {
+            echo ""
+            echo "---"
+            echo "**Installation:** HACS → \"IDM (Euro Moto)\", oder \`euromoto.zip\` herunterladen und nach \`/config/custom_components/euromoto/\` entpacken."
+          } >> RELEASE_NOTES.md
+          cat RELEASE_NOTES.md
+
+      - name: Build zip
+        run: |
+          set -euo pipefail
+          cd custom_components/euromoto
+          zip -r -X "$GITHUB_WORKSPACE/euromoto.zip" . -x '*__pycache__*' -x '*.pyc'
+          unzip -l "$GITHUB_WORKSPACE/euromoto.zip"
+          # sanity check: HACS needs the manifest at the zip root
+          unzip -l "$GITHUB_WORKSPACE/euromoto.zip" | grep -q ' manifest.json$'
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          PRERELEASE=""
+          if [[ "$VERSION" == *-* ]]; then PRERELEASE="--prerelease"; fi
+          gh release create "$TAG" euromoto.zip \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --notes-file RELEASE_NOTES.md \
+            $PRERELEASE

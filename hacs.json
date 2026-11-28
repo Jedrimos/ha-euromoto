@@ -1,4 +1,7 @@
 {
   "name": "IDM (Euro Moto)",
-  "render_readme": true
+  "homeassistant": "2024.1.0",
+  "render_readme": true,
+  "zip_release": true,
+  "filename": "euromoto.zip"
 }
