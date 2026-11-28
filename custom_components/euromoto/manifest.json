@@ -13,8 +13,8 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/Jedrimos/ha-euromoto/issues",
   "requirements": [
-    "beautifulsoup4==4.12.3",
-    "pdfplumber==0.11.4"
+    "beautifulsoup4>=4.12.3",
+    "pdfplumber>=0.11.4"
   ],
   "version": "0.4.0"
 }
