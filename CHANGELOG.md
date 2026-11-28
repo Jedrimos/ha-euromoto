@@ -9,6 +9,15 @@ passenden Abschnitt hier.
 
 ---
 
+## [0.4.1] – 2026-11-28
+
+### Neu
+
+- **Icon** für die Integration (`brand/icon.png`, wird ab Home Assistant 2026.3 direkt angezeigt)
+- **MIT-Lizenz**
+
+---
+
 ## [0.4.0] – 2026-11-28
 
 Fit für die IDM-Saison 2027. Alle Datenquellen wurden gegen die echten Seiten geprüft

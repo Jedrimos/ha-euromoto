@@ -16,5 +16,5 @@
     "beautifulsoup4>=4.12.3",
     "pdfplumber>=0.11.4"
   ],
-  "version": "0.4.0"
+  "version": "0.4.1"
 }

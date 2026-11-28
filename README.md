@@ -171,3 +171,9 @@ pytest tests/ -v
 Die Tests laufen gegen echte (gekürzte) Seiten und Ergebnis-PDFs in `tests/fixtures/`.
 
 Issues und Pull Requests: [GitHub Issues](https://github.com/Jedrimos/ha-euromoto/issues)
+
+---
+
+## Lizenz
+
+[MIT](LICENSE)
