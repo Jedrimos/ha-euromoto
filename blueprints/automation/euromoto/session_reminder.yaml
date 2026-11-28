@@ -1,0 +1,70 @@
+blueprint:
+  name: IDM – Erinnerung vor Session-Start
+  description: >
+    Schickt eine Push-Nachricht X Minuten bevor die nächste Session (Training,
+    Qualifying, Superpole, Rennen) beginnt. Optional nur für Rennen und/oder
+    bestimmte Klassen.
+  domain: automation
+  source_url: https://github.com/Jedrimos/ha-euromoto/blob/main/blueprints/automation/euromoto/session_reminder.yaml
+  input:
+    notify_device:
+      name: Gerät
+      description: Mobile-App-Gerät, das benachrichtigt wird
+      selector:
+        device:
+          filter:
+            integration: mobile_app
+    minutes:
+      name: Minuten vorher
+      default: 15
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: min
+    races_only:
+      name: Nur Rennen
+      default: true
+      selector:
+        boolean:
+    classes:
+      name: Klassen
+      description: Leer lassen für alle Klassen
+      default: []
+      selector:
+        select:
+          multiple: true
+          options:
+            - Superbike
+            - Supersport
+            - Sportbike
+
+mode: single
+
+variables:
+  minutes: !input minutes
+  races_only: !input races_only
+  classes: !input classes
+
+trigger:
+  - platform: template
+    value_template: >
+      {{ states('sensor.euromoto_session_countdown') | int(-1) == minutes | int }}
+
+condition:
+  - condition: template
+    value_template: >
+      {% set s = state_attr('sensor.euromoto_session_countdown', 'session') or '' %}
+      {% set c = state_attr('sensor.euromoto_session_countdown', 'class') or '' %}
+      {{ (not races_only or s.startswith('Race'))
+         and (classes | length == 0 or c in classes) }}
+
+action:
+  - domain: mobile_app
+    type: notify
+    device_id: !input notify_device
+    title: "🏁 IDM: gleich geht's los"
+    message: >
+      {{ state_attr('sensor.euromoto_session_countdown', 'session') }}
+      {{ state_attr('sensor.euromoto_session_countdown', 'class') }} startet in
+      {{ minutes }} Minuten ({{ state_attr('sensor.euromoto_session_countdown', 'time_start') }} Uhr).

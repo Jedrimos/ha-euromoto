@@ -1,4 +1,4 @@
-"""Constants for the EURO MOTO / IDM integration."""
+"""Constants for the IDM (2026: EURO MOTO) integration."""
 from __future__ import annotations
 
 from typing import Any
@@ -6,15 +6,31 @@ from typing import Any
 DOMAIN = "euromoto"
 CONF_CLASSES = "classes"
 CONF_FAVORITE_RIDERS = "favorite_rider_numbers"  # list of ints
-CONF_LIVE_TENANT_ID = "live_tenant_id"           # SignalR _tk param for live timing
+CONF_LIVE_TENANT_ID = "live_tenant_id"           # live timing channel (c1, c2, …)
+CONF_CALENDAR_ONLY_SELECTED = "calendar_only_selected"  # calendar: only sessions of chosen classes
 
 CLASS_SUPERBIKE = "Superbike"
 CLASS_SUPERSPORT = "Supersport"
 CLASS_SPORTBIKE = "Sportbike"
 ALL_CLASSES = [CLASS_SUPERBIKE, CLASS_SUPERSPORT, CLASS_SPORTBIKE]
 
+# Series branding per season. The championship ran as "Euro Moto" in 2026 only;
+# from 2027 the ADAC organises it again under its traditional name IDM.
+SERIES_NAME_BY_YEAR: dict[int, str] = {2026: "Euro Moto"}
+SERIES_NAME_DEFAULT = "IDM"
+
 BASE_URL = "https://euromoto.racing"
 CALENDAR_URL = f"{BASE_URL}/termine-strecken/"
+# Calendar pages tried in order. The 2026 site (euromoto.racing) may disappear
+# or stay frozen on 2026 once the series is renamed back to IDM, so the IDM
+# site is probed as well. Whatever is scraped is merged with the hardcoded
+# per-season fallback below, so a dead or stale site never hides a season.
+CALENDAR_URL_CANDIDATES = [
+    CALENDAR_URL,
+    "https://www.idm.de/termine/",
+    "https://www.idm.de/kalender/",
+    "https://www.idm.de/",
+]
 TRACK_URL_TEMPLATE = f"{BASE_URL}/strecke/{{slug}}/"
 
 # Per-class rider/team pages (tried first); generic fallbacks follow
@@ -38,21 +54,19 @@ RIDERS_CLASS_URLS: dict[str, str] = {
 RESULTS_BASE_URL = "https://results.bike-promotion.com"
 PDF_BASE_URL = "https://results.bike-promotion.com/Results/Championship%20scores"
 
-# MyLaps event IDs for each IDM round (from results.bike-promotion.com/?mylaps=type,event,eventid,X)
-# Used to fetch live session schedule from the results server.
-# Update these IDs each season by checking the results page.
-MYLAPS_EVENT_IDS: dict[str, int] = {
-    "sachsenring":  3496488,
-    "most":         3575802,
-    "nuerburgring": 3687531,
-    # Other 2026 IDs TBD – will be discovered automatically via the results index
-}
-# Confirmed against results.bike-promotion.com's own file browser: a single
-# continuously-updated cumulative standings PDF per class lives directly under
-# "01 EURO MOTO" (no round-numbered subfolder, no "IDM" branding).
+# Confirmed for 2026 against results.bike-promotion.com's own file browser: a
+# single continuously-updated cumulative standings PDF per class lives directly
+# under "01 EURO MOTO". From 2027 the series is called IDM again, so the IDM
+# spellings are tried as well (first hit wins; misses are a cheap 404).
 PDF_URL_TEMPLATE = (
     "{base}/{year}/01%20EURO%20MOTO/Punktest%C3%A4nde%20EURO%20MOTO_{cls}.pdf"
 )
+PDF_URL_TEMPLATES = [
+    PDF_URL_TEMPLATE,
+    "{base}/{year}/01%20IDM/Punktest%C3%A4nde%20IDM_{cls}.pdf",
+    "{base}/{year}/01%20IDM/IDM%20Punktest%C3%A4nde%20IDM_{cls}.pdf",
+    "{base}/{year}/IDM/Punktest%C3%A4nde%20IDM_{cls}.pdf",
+]
 
 KNOWN_TRACK_SLUGS = [
     "sachsenring",
@@ -62,7 +76,23 @@ KNOWN_TRACK_SLUGS = [
     "assen",
     "nuerburgring",
     "hockenheim",
+    "lausitzring",
 ]
+
+# Free-text spellings seen in press releases / calendars → canonical slug
+TRACK_SLUG_ALIASES: dict[str, str] = {
+    "Brünn": "bruenn",
+    "Brno": "bruenn",
+    "Masaryk": "bruenn",
+    "Sachsenring": "sachsenring",
+    "Oschersleben": "oschersleben",
+    "Assen": "assen",
+    "Nürburgring": "nuerburgring",
+    "Nuerburgring": "nuerburgring",
+    "Hockenheim": "hockenheim",
+    "Lausitzring": "lausitzring",
+    "Autodrom Most": "most",
+}
 
 # Country hints embedded in track names
 COUNTRY_HINTS: dict[str, str] = {
@@ -77,8 +107,9 @@ COUNTRY_HINTS: dict[str, str] = {
     "Most": "CZ",
 }
 
-# Hardcoded 2026 IDM season calendar – used when website is unreachable.
-# Source: https://idm.de/2025/09/27/idm-der-terminkalender-fuer-2026-steht-fest/
+# Hardcoded season calendars – merged with whatever the website provides, so
+# the next season shows up even while the official site still lists the old one.
+# 2026 source: https://idm.de/2025/09/27/idm-der-terminkalender-fuer-2026-steht-fest/
 CALENDAR_FALLBACK_2026: list[dict[str, str]] = [
     {"name": "Sachsenring",       "start": "2026-05-08", "end": "2026-05-10", "country": "DE", "slug": "sachsenring"},
     {"name": "Brünn",             "start": "2026-05-29", "end": "2026-05-31", "country": "CZ", "slug": "bruenn"},
@@ -89,9 +120,28 @@ CALENDAR_FALLBACK_2026: list[dict[str, str]] = [
     {"name": "Hockenheim",        "start": "2026-09-25", "end": "2026-09-27", "country": "DE", "slug": "hockenheim"},
 ]
 
+# IDM 2027 (ADAC, back under the IDM name). Sources: ADAC Motorsport press
+# release 28.09.2026 and update of 20.11.2026 (Most moved forward one week to
+# 18.–20.06., confirmed by autodrom-most.eu). The two Czech rounds are still
+# flagged "TBC" by the organiser – update here if they change.
+CALENDAR_FALLBACK_2027: list[dict[str, str]] = [
+    {"name": "Oschersleben",      "start": "2027-05-14", "end": "2027-05-16", "country": "DE", "slug": "oschersleben"},
+    {"name": "Brünn",             "start": "2027-05-28", "end": "2027-05-30", "country": "CZ", "slug": "bruenn"},
+    {"name": "Autodrom Most",     "start": "2027-06-18", "end": "2027-06-20", "country": "CZ", "slug": "most"},
+    {"name": "Lausitzring",       "start": "2027-07-23", "end": "2027-07-25", "country": "DE", "slug": "lausitzring"},
+    {"name": "TT Circuit Assen",  "start": "2027-08-13", "end": "2027-08-15", "country": "NL", "slug": "assen"},
+    {"name": "Nürburgring",       "start": "2027-09-03", "end": "2027-09-05", "country": "DE", "slug": "nuerburgring"},
+    {"name": "Hockenheim",        "start": "2027-09-24", "end": "2027-09-26", "country": "DE", "slug": "hockenheim"},
+]
+
+CALENDAR_FALLBACKS: dict[int, list[dict[str, str]]] = {
+    2026: CALENDAR_FALLBACK_2026,
+    2027: CALENDAR_FALLBACK_2027,
+}
+
 TICKETS_URL = "https://tickets.euromoto.racing/"
 LIVESTREAM_URL = f"{BASE_URL}/live/"
-LIVETIMING_URL = "https://livetiming.raceresults.de/#/channel/c1"
+LIVETIMING_URL = "https://livetiming.raceresults.de/#/index"
 
 UPDATE_INTERVAL_NORMAL_HOURS = 6
 UPDATE_INTERVAL_RACE_MINUTES = 30
@@ -224,6 +274,7 @@ TRACK_COORDINATES: dict[str, tuple[float, float]] = {
     "assen":        (52.9628,  6.5239),
     "nuerburgring": (50.3356,  6.9475),
     "hockenheim":   (49.3278,  8.5656),
+    "lausitzring":  (51.5333, 13.9264),
 }
 
 # Hardcoded track facts – used as fallback when the website cannot be scraped
@@ -278,6 +329,9 @@ TRACK_DATA_FALLBACK: dict[str, dict[str, Any]] = {
         "laengste_gerade": 1047,
         "adresse": "Am Motodrom, 68766 Hockenheim",
     },
+    "lausitzring": {
+        "adresse": "Lausitzallee 1, 01998 Klettwitz",
+    },
 }
 
 # Open-Meteo – free, no API key needed
@@ -320,24 +374,6 @@ WMO_TO_HA_CONDITION: dict[int, str] = {
     96: "lightning-rainy",
     99: "lightning-rainy",
 }
-
-# Starting grid / qualifying PDF – tried in order until one succeeds
-GRID_PDF_URL_TEMPLATES = [
-    "{base}/{year}/{round:02d}%20IDM/IDM%20Startaufstellung%20IDM_{cls}.pdf",
-    "{base}/{year}/{round:02d}%20IDM/IDM%20Zeittraining%20IDM_{cls}.pdf",
-    "{base}/{year}/{round:02d}%20IDM/IDM%20Superpole%20IDM_{cls}.pdf",
-]
-GRID_PDF_BASE_URL = "https://results.bike-promotion.com/Results"
-
-# Schedule / timetable PDFs – tried in order until one succeeds
-SCHEDULE_PDF_URL_TEMPLATES = [
-    "{base}/{year}/{round:02d}%20IDM/IDM%20Zeitplan.pdf",
-    "{base}/{year}/{round:02d}%20IDM/Zeitplan.pdf",
-    "{base}/{year}/{round:02d}%20IDM/IDM%20Programm.pdf",
-    "{base}/{year}/{round:02d}%20IDM/Programm.pdf",
-    "{base}/{year}/{round:02d}%20IDM/IDM%20Timetable.pdf",
-    "{base}/{year}/{round:02d}%20IDM/Timetable.pdf",
-]
 
 # ISO 3166-1 alpha-2 → flag emoji
 NATION_FLAGS: dict[str, str] = {
@@ -390,7 +426,9 @@ SCRAPER_HEADERS: dict[str, str] = {
     ),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Accept-Encoding": "gzip, deflate, br",
+    # No "br": aiohttp can only decode Brotli when the optional brotli package
+    # is installed - otherwise every br-compressed response fails to decode.
+    "Accept-Encoding": "gzip, deflate",
     "DNT": "1",
     "Connection": "keep-alive",
     "Upgrade-Insecure-Requests": "1",

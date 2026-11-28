@@ -2,44 +2,53 @@
   "config": {
     "step": {
       "user": {
-        "title": "Set up Euro Moto",
+        "title": "Set up IDM (Euro Moto)",
         "description": "Select the classes and optionally enter favorite rider numbers.",
         "data": {
-          "Superbike": "Superbike Standings",
-          "Supersport": "Supersport Standings",
-          "Sportbike": "Sportbike Standings",
-          "favorite_rider_numbers": "Favorite rider numbers (comma-separated, e.g. 94, 52)"
+          "Superbike": "Superbike",
+          "Supersport": "Supersport",
+          "Sportbike": "Sportbike",
+          "favorite_rider_numbers": "Favorite rider numbers (comma-separated, e.g. 23, 28)"
         }
       }
     },
     "abort": {
-      "single_instance_allowed": "Only one instance of Euro Moto is allowed."
+      "single_instance_allowed": "Only one instance of IDM (Euro Moto) is allowed."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Euro Moto Options",
+        "title": "IDM (Euro Moto) Options",
         "data": {
-          "Superbike": "Superbike Standings",
-          "Supersport": "Supersport Standings",
-          "Sportbike": "Sportbike Standings",
-          "favorite_rider_numbers": "Favorite rider numbers (comma-separated, e.g. 94, 52)"
+          "Superbike": "Superbike",
+          "Supersport": "Supersport",
+          "Sportbike": "Sportbike",
+          "favorite_rider_numbers": "Favorite rider numbers (comma-separated, e.g. 23, 28)",
+          "calendar_only_selected": "Calendar: only sessions of the selected classes",
+          "live_tenant_id": "Live timing channel (default c1, auto-detected)"
         }
       }
     }
   },
-  "entity": {
-    "sensor": {
-      "next_event": {
-        "name": "Next Event"
-      },
-      "season_calendar": {
-        "name": "Season Calendar"
-      },
-      "race_weekend": {
-        "name": "Race Weekend"
-      }
+  "issues": {
+    "results_unreachable": {
+      "title": "IDM: results server unreachable",
+      "description": "results.bike-promotion.com has been unreachable for several refreshes ({error}). Standings, results and grids are not being updated; the last loaded data is kept."
+    },
+    "results_missing": {
+      "title": "IDM: results missing",
+      "description": "No results were found on results.bike-promotion.com for {events}, although the weekend is over. The organiser probably changed the folder structure – please open an issue in the integration's GitHub repository."
+    },
+    "calendar_fallback": {
+      "title": "IDM: {season} calendar not readable from the website",
+      "description": "The {season} race calendar could not be read from the website. The dates built into the integration are used and may be outdated."
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh data",
+      "description": "Reloads calendar, standings and results immediately."
     }
   }
 }

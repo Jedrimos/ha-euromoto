@@ -2,44 +2,53 @@
   "config": {
     "step": {
       "user": {
-        "title": "Euro Moto einrichten",
+        "title": "IDM (Euro Moto) einrichten",
         "description": "Wähle die Klassen und optionale Lieblingsfahrer.",
         "data": {
-          "Superbike": "Superbike Standings",
-          "Supersport": "Supersport Standings",
-          "Sportbike": "Sportbike Standings",
-          "favorite_rider_numbers": "Lieblingsfahrer Startnummern (kommagetrennt, z.B. 94, 52)"
+          "Superbike": "Superbike",
+          "Supersport": "Supersport",
+          "Sportbike": "Sportbike",
+          "favorite_rider_numbers": "Lieblingsfahrer Startnummern (kommagetrennt, z.B. 23, 28)"
         }
       }
     },
     "abort": {
-      "single_instance_allowed": "Nur eine Instanz von Euro Moto ist erlaubt."
+      "single_instance_allowed": "Nur eine Instanz von IDM (Euro Moto) ist erlaubt."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Euro Moto Optionen",
+        "title": "IDM (Euro Moto) Optionen",
         "data": {
-          "Superbike": "Superbike Standings",
-          "Supersport": "Supersport Standings",
-          "Sportbike": "Sportbike Standings",
-          "favorite_rider_numbers": "Lieblingsfahrer Startnummern (kommagetrennt, z.B. 94, 52)"
+          "Superbike": "Superbike",
+          "Supersport": "Supersport",
+          "Sportbike": "Sportbike",
+          "favorite_rider_numbers": "Lieblingsfahrer Startnummern (kommagetrennt, z.B. 23, 28)",
+          "calendar_only_selected": "Kalender: nur Sessions der gewählten Klassen",
+          "live_tenant_id": "Live-Timing Kanal (Standard c1, wird automatisch gesucht)"
         }
       }
     }
   },
-  "entity": {
-    "sensor": {
-      "next_event": {
-        "name": "Nächstes Event"
-      },
-      "season_calendar": {
-        "name": "Saisonkalender"
-      },
-      "race_weekend": {
-        "name": "Rennwochenende"
-      }
+  "issues": {
+    "results_unreachable": {
+      "title": "IDM: Ergebnis-Server nicht erreichbar",
+      "description": "results.bike-promotion.com ist seit mehreren Aktualisierungen nicht erreichbar ({error}). Punktestände, Ergebnisse und Startaufstellungen werden nicht aktualisiert. Die zuletzt geladenen Daten bleiben erhalten."
+    },
+    "results_missing": {
+      "title": "IDM: Ergebnisse fehlen",
+      "description": "Für {events} wurden auf results.bike-promotion.com keine Ergebnisse gefunden, obwohl das Wochenende vorbei ist. Wahrscheinlich hat der Veranstalter die Ordner-Struktur geändert – bitte ein Issue im GitHub-Repository der Integration eröffnen."
+    },
+    "calendar_fallback": {
+      "title": "IDM: Kalender {season} nicht von der Website lesbar",
+      "description": "Der Rennkalender {season} konnte nicht von der Website gelesen werden. Es werden die in der Integration hinterlegten Termine verwendet – diese können veraltet sein."
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Daten aktualisieren",
+      "description": "Lädt Kalender, Punktestände und Ergebnisse sofort neu."
     }
   }
 }

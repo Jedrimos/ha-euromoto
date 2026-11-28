@@ -1,4 +1,4 @@
-"""Switch platform for EURO MOTO / IDM – No-Spoiler mode."""
+"""Switch platform for IDM (2026: Euro Moto) – No-Spoiler mode."""
 from __future__ import annotations
 
 from typing import Any
@@ -12,7 +12,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
 
-_DEVICE_INFO = DeviceInfo(identifiers={(DOMAIN, "euromoto")}, name="EuroMoto")
+_DEVICE_INFO = DeviceInfo(identifiers={(DOMAIN, "euromoto")}, name="IDM")
 
 
 async def async_setup_entry(
@@ -29,7 +29,7 @@ class NoSpoilerSwitch(SwitchEntity, RestoreEntity):
     Combine with conditional cards in Lovelace to suppress standings/grid.
     """
 
-    _attr_name = "EuroMoto No-Spoiler Modus"
+    _attr_name = "IDM No-Spoiler Modus"
     _attr_icon = "mdi:eye-off"
     _attr_should_poll = False
     _attr_device_info = _DEVICE_INFO

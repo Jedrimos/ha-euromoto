@@ -7,6 +7,13 @@ on:
     branches: [main]
 
 jobs:
+  hassfest:
+    name: Hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
   hacs-validation:
     name: HACS Validation
     runs-on: ubuntu-latest
@@ -32,13 +39,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install --upgrade pip
-          pip install \
-            beautifulsoup4==4.12.3 \
-            pdfplumber==0.11.4 \
-            aiohttp \
-            pytest \
-            pytest-asyncio \
-            reportlab
+          pip install -r requirements_test.txt
 
       - name: Run tests
         run: pytest tests/ -v --tb=short

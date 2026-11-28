@@ -97,8 +97,7 @@ class TestSessionState:
         friday = date(2026, 5, 8)  # Known Friday
         fake_now = datetime(2026, 5, 8, 9, 10)  # Friday 09:10
         monkeypatch.setattr(
-            "custom_components.euromoto.binary_sensor.datetime",
-            type("MockDT", (), {"now": staticmethod(lambda: fake_now), "combine": datetime.combine})(),
+            "custom_components.euromoto.binary_sensor.now_local", lambda: fake_now
         )
         active, race, s = _session_state(SCHEDULE, friday)
         assert active is True
@@ -111,8 +110,7 @@ class TestSessionState:
         friday = date(2026, 5, 8)
         fake_now = datetime(2026, 5, 9, 14, 10)  # Saturday 14:10
         monkeypatch.setattr(
-            "custom_components.euromoto.binary_sensor.datetime",
-            type("MockDT", (), {"now": staticmethod(lambda: fake_now), "combine": datetime.combine})(),
+            "custom_components.euromoto.binary_sensor.now_local", lambda: fake_now
         )
         active, race, s = _session_state(SCHEDULE, friday)
         assert active is True
@@ -124,8 +122,7 @@ class TestSessionState:
         friday = date(2026, 5, 8)
         fake_now = datetime(2026, 5, 9, 11, 0)  # Saturday 11:00
         monkeypatch.setattr(
-            "custom_components.euromoto.binary_sensor.datetime",
-            type("MockDT", (), {"now": staticmethod(lambda: fake_now), "combine": datetime.combine})(),
+            "custom_components.euromoto.binary_sensor.now_local", lambda: fake_now
         )
         active, race, s = _session_state(SCHEDULE, friday)
         assert active is False

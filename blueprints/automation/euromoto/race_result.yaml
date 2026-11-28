@@ -1,0 +1,65 @@
+blueprint:
+  name: IDM – Rennergebnis / Lieblingsfahrer auf dem Podium
+  description: >
+    Benachrichtigt, sobald ein neues Rennergebnis veröffentlicht ist
+    (Event euromoto_race_result). Optional nur, wenn ein bestimmter Fahrer
+    auf dem Podium steht.
+  domain: automation
+  source_url: https://github.com/Jedrimos/ha-euromoto/blob/main/blueprints/automation/euromoto/race_result.yaml
+  input:
+    notify_device:
+      name: Gerät
+      selector:
+        device:
+          filter:
+            integration: mobile_app
+    classes:
+      name: Klassen
+      description: Leer lassen für alle Klassen
+      default: []
+      selector:
+        select:
+          multiple: true
+          options:
+            - Superbike
+            - Supersport
+            - Sportbike
+    rider_number:
+      name: Nur bei Podium dieses Fahrers (Startnummer, 0 = immer)
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 999
+          mode: box
+
+mode: queued
+
+variables:
+  classes: !input classes
+  rider_number: !input rider_number
+
+trigger:
+  - platform: event
+    event_type: euromoto_race_result
+
+condition:
+  - condition: template
+    value_template: >
+      {% set podium = trigger.event.data.podium | map(attribute='number') | list %}
+      {{ (classes | length == 0 or trigger.event.data['class'] in classes)
+         and (rider_number | int == 0 or rider_number | int in podium) }}
+  # Respect the no-spoiler switch
+  - condition: state
+    entity_id: switch.euromoto_no_spoiler_modus
+    state: "off"
+
+action:
+  - domain: mobile_app
+    type: notify
+    device_id: !input notify_device
+    title: >
+      🏆 {{ trigger.event.data['class'] }} {{ trigger.event.data.race | replace('race', 'Race ') }} – {{ trigger.event.data.event }}
+    message: >
+      {% for p in trigger.event.data.podium %}{{ p.pos }}. {{ p.name }} (#{{ p.number }})
+      {% endfor %}{% if trigger.event.data.fastest_lap %}⏱️ {{ trigger.event.data.fastest_lap.time }} – {{ trigger.event.data.fastest_lap.name }}{% endif %}

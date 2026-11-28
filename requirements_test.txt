@@ -1,0 +1,6 @@
+beautifulsoup4>=4.12.3
+pdfplumber>=0.11.4
+aiohttp
+pyyaml
+pytest
+pytest-asyncio

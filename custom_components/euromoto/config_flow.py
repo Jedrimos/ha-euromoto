@@ -8,8 +8,10 @@ from homeassistant.data_entry_flow import FlowResult
 
 from .const import (
     DOMAIN,
+    CONF_CALENDAR_ONLY_SELECTED,
     CONF_CLASSES,
     CONF_FAVORITE_RIDERS,
+    CONF_LIVE_TENANT_ID,
     CLASS_SUPERBIKE,
     CLASS_SUPERSPORT,
     CLASS_SPORTBIKE,
@@ -45,7 +47,7 @@ class EuroMotoConfigFlow(ConfigFlow, domain=DOMAIN):
             selected = [cls for cls in ALL_CLASSES if user_input.get(cls, False)]
             riders = _parse_rider_numbers(user_input.get(CONF_FAVORITE_RIDERS, ""))
             return self.async_create_entry(
-                title="Euro Moto",
+                title="IDM",
                 data={CONF_CLASSES: selected, CONF_FAVORITE_RIDERS: riders},
             )
 
@@ -80,9 +82,17 @@ class EuroMotoOptionsFlow(OptionsFlow):
         if user_input is not None:
             selected = [cls for cls in ALL_CLASSES if user_input.get(cls, False)]
             riders = _parse_rider_numbers(user_input.get(CONF_FAVORITE_RIDERS, ""))
+            channel = (user_input.get(CONF_LIVE_TENANT_ID) or "c1").strip().lower()
+            if not channel.startswith("c"):
+                channel = f"c{channel}"
             return self.async_create_entry(
                 title="",
-                data={CONF_CLASSES: selected, CONF_FAVORITE_RIDERS: riders},
+                data={
+                    CONF_CLASSES: selected,
+                    CONF_FAVORITE_RIDERS: riders,
+                    CONF_CALENDAR_ONLY_SELECTED: bool(user_input.get(CONF_CALENDAR_ONLY_SELECTED)),
+                    CONF_LIVE_TENANT_ID: channel,
+                },
             )
 
         schema = vol.Schema(
@@ -92,6 +102,16 @@ class EuroMotoOptionsFlow(OptionsFlow):
                 vol.Optional(CLASS_SPORTBIKE, default=CLASS_SPORTBIKE in current_classes): bool,
                 vol.Optional(
                     CONF_FAVORITE_RIDERS, default=_riders_to_str(current_riders)
+                ): str,
+                vol.Optional(
+                    CONF_CALENDAR_ONLY_SELECTED,
+                    default=self._entry.options.get(CONF_CALENDAR_ONLY_SELECTED, False),
+                ): bool,
+                vol.Optional(
+                    CONF_LIVE_TENANT_ID,
+                    default=self._entry.options.get(
+                        CONF_LIVE_TENANT_ID, self._entry.data.get(CONF_LIVE_TENANT_ID, "c1")
+                    ),
                 ): str,
             }
         )

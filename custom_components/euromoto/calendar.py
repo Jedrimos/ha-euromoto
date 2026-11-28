@@ -1,7 +1,7 @@
 """Calendar platform for Euro Moto race weekends."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
@@ -11,17 +11,18 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    CONF_CALENDAR_ONLY_SELECTED,
+    CONF_CLASSES,
     DOMAIN,
     LIVETIMING_URL,
     LIVESTREAM_URL,
-    SCHEDULE_FALLBACK,
-    SCHEDULES_BY_SLUG,
     TICKETS_URL,
 )
 from .coordinator import EuroMotoCoordinator
 from .scraper import TrackEvent
+from .util import TRACK_TZ, series_name, today_local
 
-_DEVICE_INFO = DeviceInfo(identifiers={(DOMAIN, "euromoto")}, name="EuroMoto")
+_DEVICE_INFO = DeviceInfo(identifiers={(DOMAIN, "euromoto")}, name="IDM")
 
 _DAY_WEEKDAY = {"friday": 4, "saturday": 5, "sunday": 6}
 
@@ -41,13 +42,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: EuroMotoCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([EuroMotoCalendar(coordinator)], update_before_add=True)
-
-
-def _event_slug(event: TrackEvent) -> str:
-    if not event.track_url:
-        return ""
-    return event.track_url.rstrip("/").rsplit("/", 1)[-1]
+    only_classes: list[str] | None = None
+    if entry.options.get(CONF_CALENDAR_ONLY_SELECTED):
+        only_classes = entry.options.get(CONF_CLASSES, entry.data.get(CONF_CLASSES, []))
+    async_add_entities([EuroMotoCalendar(coordinator, only_classes)])
 
 
 def _to_calendar_event(event: TrackEvent, round_num: int) -> CalendarEvent:
@@ -56,14 +54,15 @@ def _to_calendar_event(event: TrackEvent, round_num: int) -> CalendarEvent:
     end = event.date_end.date() + timedelta(days=1)  # HA: exclusive end for all-day
     country = f" ({event.country})" if event.country else ""
     description = (
-        f"Runde {round_num} · {TICKETS_URL}\n"
+        f"{series_name(event.season)} {event.season} · Runde {round_num}\n"
+        f"🎟️ {TICKETS_URL}\n"
         f"📺 {LIVESTREAM_URL}\n"
         f"⏱️ {LIVETIMING_URL}"
     )
     return CalendarEvent(
         start=start,
         end=end,
-        summary=f"Euro Moto {event.name}{country}",
+        summary=f"{series_name(event.season)} {event.name}{country}",
         description=description,
         location=event.details.get("adresse") if event.details else None,
     )
@@ -82,6 +81,7 @@ def _session_to_calendar_event(
     event: TrackEvent,
     session: dict,
     round_num: int,
+    provisional: bool = False,
 ) -> CalendarEvent | None:
     """Timed CalendarEvent for a single session."""
     day_key = session.get("day", "")
@@ -95,8 +95,7 @@ def _session_to_calendar_event(
         return None
 
     try:
-        from zoneinfo import ZoneInfo
-        tz = ZoneInfo("Europe/Berlin")
+        tz = TRACK_TZ
         h_s, m_s = map(int, time_start.split(":"))
         start_dt = datetime(d.year, d.month, d.day, h_s, m_s, tzinfo=tz)
         if time_end and time_end > time_start:
@@ -104,7 +103,7 @@ def _session_to_calendar_event(
             end_dt = datetime(d.year, d.month, d.day, h_e, m_e, tzinfo=tz)
         else:
             end_dt = start_dt + timedelta(minutes=30)
-    except (ValueError, ImportError):
+    except ValueError:
         return None
 
     session_name = session.get("session", "")
@@ -121,6 +120,11 @@ def _session_to_calendar_event(
         description = f"📺 {LIVESTREAM_URL}"
     else:
         description = f"⏱️ {LIVETIMING_URL}"
+    if provisional:
+        description = (
+            "⚠️ Vorläufig – Zeitplan vom Vorjahr/anderer Strecke, "
+            "offizieller Zeitplan noch nicht veröffentlicht.\n" + description
+        )
 
     return CalendarEvent(
         start=start_dt,
@@ -131,12 +135,15 @@ def _session_to_calendar_event(
 
 
 class EuroMotoCalendar(CoordinatorEntity[EuroMotoCoordinator], CalendarEntity):
-    _attr_name = "EuroMoto Race Calendar"
+    _attr_name = "IDM Race Calendar"
     _attr_icon = "mdi:calendar-star"
     _attr_device_info = _DEVICE_INFO
 
-    def __init__(self, coordinator: EuroMotoCoordinator) -> None:
+    def __init__(
+        self, coordinator: EuroMotoCoordinator, only_classes: list[str] | None = None
+    ) -> None:
         super().__init__(coordinator)
+        self._only_classes = set(only_classes) if only_classes else None
         self._attr_unique_id = "euromoto_race_calendar"
         self.entity_id = "calendar.euromoto_race_calendar"
 
@@ -145,20 +152,11 @@ class EuroMotoCalendar(CoordinatorEntity[EuroMotoCoordinator], CalendarEntity):
         """Return current or next upcoming race weekend event."""
         if not self.coordinator.data:
             return None
-        today = date.today()
-        for i, ev in enumerate(self.coordinator.data.calendar):
-            if ev.date_start.date() <= today <= ev.date_end.date():
-                return _to_calendar_event(ev, i + 1)
-            if ev.date_start.date() > today:
-                return _to_calendar_event(ev, i + 1)
+        today = today_local()
+        for ev in self.coordinator.data.all_events:
+            if ev.date_end.date() >= today:
+                return _to_calendar_event(ev, ev.round or 1)
         return None
-
-    def _schedule_for(self, event: TrackEvent, is_current: bool) -> list[dict]:
-        """Pick the best schedule for a given event."""
-        if is_current and self.coordinator.data.schedule:
-            return self.coordinator.data.schedule
-        slug = _event_slug(event)
-        return SCHEDULES_BY_SLUG.get(slug, SCHEDULE_FALLBACK)
 
     async def async_get_events(
         self,
@@ -167,34 +165,40 @@ class EuroMotoCalendar(CoordinatorEntity[EuroMotoCoordinator], CalendarEntity):
         end_date: datetime,
     ) -> list[CalendarEvent]:
         result: list[CalendarEvent] = []
-        if not self.coordinator.data:
+        data = self.coordinator.data
+        if not data:
             return result
-        today = date.today()
+        today = today_local()
+        start_d = start_date.date()
+        end_d = end_date.date()
 
-        for i, ev in enumerate(self.coordinator.data.calendar):
-            round_num = i + 1
-            is_current = (
-                ev.date_end.date() >= today
-                and (i == 0 or self.coordinator.data.calendar[i - 1].date_end.date() < today)
-            )
+        # Round numbers are per season
+        rounds: dict[int, int] = {}
+        per_season: dict[int, int] = {}
+        for ev in sorted(data.all_events, key=lambda e: e.date_start):
+            per_season[ev.season] = per_season.get(ev.season, 0) + 1
+            rounds[id(ev)] = ev.round or per_season[ev.season]
 
-            # All-day overview for the weekend
-            ev_start_dt = datetime(
-                ev.date_start.year, ev.date_start.month, ev.date_start.day,
-                tzinfo=timezone.utc,
-            )
-            excl_end = ev.date_end.date() + timedelta(days=1)
-            ev_end_dt = datetime(excl_end.year, excl_end.month, excl_end.day, tzinfo=timezone.utc)
-            if ev_end_dt >= start_date and ev_start_dt <= end_date:
+        current = next((e for e in data.all_events if e.date_end.date() >= today), None)
+
+        for ev in data.all_events:
+            round_num = rounds[id(ev)]
+            # All-day overview for the weekend (exclusive end)
+            if ev.date_end.date() + timedelta(days=1) > start_d and ev.date_start.date() <= end_d:
                 result.append(_to_calendar_event(ev, round_num))
 
-            # All individual sessions as timed events
-            schedule = self._schedule_for(ev, is_current)
-            for session in schedule:
-                cal_ev = _session_to_calendar_event(ev, session, round_num)
+            # Individual sessions only for the current/next weekend - the only
+            # one we actually have (or try to get) a timetable for. Showing a
+            # copied timetable on every future weekend would be made-up data.
+            if ev is not current:
+                continue
+            provisional = data.schedule_source == "fallback"
+            for session in data.schedule:
+                if self._only_classes and session.get("cls") not in self._only_classes:
+                    continue
+                cal_ev = _session_to_calendar_event(ev, session, round_num, provisional)
                 if cal_ev is None:
                     continue
-                # cal_ev.start is a timezone-aware datetime – compare directly
                 if cal_ev.end >= start_date and cal_ev.start <= end_date:
                     result.append(cal_ev)
 
