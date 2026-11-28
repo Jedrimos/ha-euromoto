@@ -45,7 +45,7 @@ class EuroMotoConfigFlow(ConfigFlow, domain=DOMAIN):
             selected = [cls for cls in ALL_CLASSES if user_input.get(cls, False)]
             riders = _parse_rider_numbers(user_input.get(CONF_FAVORITE_RIDERS, ""))
             return self.async_create_entry(
-                title="Euro Moto",
+                title="IDM",
                 data={CONF_CLASSES: selected, CONF_FAVORITE_RIDERS: riders},
             )
 

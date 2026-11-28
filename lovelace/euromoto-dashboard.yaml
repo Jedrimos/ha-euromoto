@@ -1,11 +1,11 @@
-# EURO MOTO / IDM Dashboard – Mobile-optimiert
+# IDM Dashboard – Mobile-optimiert
 #
 # INSTALLATION:
 #   Einstellungen → Dashboards → "+ Dashboard hinzufügen" → Erstellen
 #   → Drei-Punkte-Menü → "Dashboard bearbeiten" → Drei-Punkte oben rechts
 #   → "Raw Konfigurationseditor" → diesen Inhalt einfügen → Speichern
 
-title: IDM / EURO MOTO
+title: IDM
 views:
 
   # ============================================================
@@ -184,7 +184,8 @@ views:
       - type: markdown
         content: |
           {%- set st = state_attr('sensor.euromoto_sbk_standings', 'standings') or [] -%}
-          ## 🏆 IDM Superbike
+          {%- set yr = state_attr('sensor.euromoto_sbk_standings', 'season') -%}
+          ## 🏆 IDM Superbike {{ yr or '' }}{% if state_attr('sensor.euromoto_sbk_standings', 'is_previous_season') %} (Endstand){% endif %}
           {% if st %}
           {% for r in st -%}
           **{{ r.pos }}.** {{ r.flag }} {{ r.name }} — #{{ r.number }} · {{ r.bike }} · **{{ r.points }} Pkt**
@@ -194,7 +195,8 @@ views:
       - type: markdown
         content: |
           {%- set st = state_attr('sensor.euromoto_ssp_standings', 'standings') or [] -%}
-          ## 🏆 IDM Supersport
+          {%- set yr = state_attr('sensor.euromoto_ssp_standings', 'season') -%}
+          ## 🏆 IDM Supersport {{ yr or '' }}{% if state_attr('sensor.euromoto_ssp_standings', 'is_previous_season') %} (Endstand){% endif %}
           {% if st %}
           {% for r in st -%}
           **{{ r.pos }}.** {{ r.flag }} {{ r.name }} — #{{ r.number }} · {{ r.bike }} · **{{ r.points }} Pkt**
@@ -284,7 +286,7 @@ views:
           ## 🏍️ Meine Favoriten
 
           Startnummern eintragen unter:
-          **Einstellungen → Integrationen → EuroMoto → Konfigurieren**
+          **Einstellungen → Integrationen → IDM → Konfigurieren**
           Beispiel: `94, 52, 77`
 
       # Favorit #94 – ersetze die Nummer durch deine Startnummer(n)
@@ -300,14 +302,15 @@ views:
           ## Fahrer #94
 
           *Noch kein Fahrer mit dieser Nummer in den Standings gefunden.*
-          *Startnummer unter Einstellungen → Integrationen → EuroMoto konfigurieren.*
+          *Startnummer unter Einstellungen → Integrationen → IDM konfigurieren.*
           {% endif %}
 
       # Top 10 Superbike
       - type: markdown
         content: |
           {%- set st = state_attr('sensor.euromoto_sbk_standings', 'standings') or [] -%}
-          ## 🏆 Superbike Top 10
+          {%- set yr = state_attr('sensor.euromoto_sbk_standings', 'season') -%}
+          ## 🏆 Superbike Top 10 {{ yr or '' }}{% if state_attr('sensor.euromoto_sbk_standings', 'is_previous_season') %} (Endstand){% endif %}
           {% if st %}
           {% for r in st[:10] -%}
           **{{ r.pos }}.** {{ r.flag }} {{ r.name }} — **{{ r.points }} Pkt**
@@ -337,4 +340,4 @@ views:
           - Live-Timing: livetiming.bike-promotion.com
 
           **Konfiguration:**
-          Einstellungen → Integrationen → EuroMoto → Konfigurieren
+          Einstellungen → Integrationen → IDM → Konfigurieren

@@ -9,7 +9,7 @@ import aiohttp
 
 from .const import (
     PDF_BASE_URL,
-    PDF_URL_TEMPLATE,
+    PDF_URL_TEMPLATES,
     GRID_PDF_BASE_URL,
     GRID_PDF_URL_TEMPLATES,
     NATION_FLAGS,
@@ -32,8 +32,15 @@ def _flag(nation: str | None) -> str:
     return NATION_FLAGS.get(nation.upper(), "")
 
 
+def _pdf_urls(cls: str, year: int) -> list[str]:
+    return [
+        tpl.format(base=PDF_BASE_URL, year=year, cls=cls.upper())
+        for tpl in PDF_URL_TEMPLATES
+    ]
+
+
 def _pdf_url(cls: str, year: int) -> str:
-    return PDF_URL_TEMPLATE.format(base=PDF_BASE_URL, year=year, cls=cls.upper())
+    return _pdf_urls(cls, year)[0]
 
 
 def _grid_urls(cls: str, year: int, round_num: int) -> list[str]:
@@ -159,62 +166,69 @@ class EuroMotoPdfParser:
             return None
 
     async def fetch_standings(self, cls: str, year: int | None = None) -> list[dict[str, Any]]:
-        """Download and parse the championship standings PDF.
+        """Download and parse the championship standings PDF for one season.
 
-        Confirmed against the site's own file browser (results.bike-promotion.com
-        /#Results/Championship scores/{year}/01 EURO MOTO/): this is a single
-        continuously-updated cumulative PDF per class directly under "01 EURO
-        MOTO" - not split by round, and not "IDM"-named (that branding was
-        dropped season-wide).
+        2026: a single continuously-updated cumulative PDF per class directly
+        under "01 EURO MOTO". From 2027 the IDM spellings are tried as well.
         """
         import datetime as dt
 
         if year is None:
             year = dt.date.today().year
 
-        url = _pdf_url(cls, year)
-        data = await self._fetch_bytes(url)
-        if data is None:
-            _LOGGER.info("Standings PDF for %s %d not yet available at %s", cls, year, url)
-            return []
-        try:
-            return _parse_standings_pdf(data)
-        except Exception as exc:
-            _LOGGER.error("Error parsing standings PDF %s: %s", url, exc)
-            return []
+        for url in _pdf_urls(cls, year):
+            data = await self._fetch_bytes(url)
+            if data is None:
+                continue
+            try:
+                rows = _parse_standings_pdf(data)
+            except Exception as exc:
+                _LOGGER.warning("Error parsing standings PDF %s: %s", url, exc)
+                continue
+            if rows:
+                _LOGGER.debug("Standings for %s %d from %s (%d rows)", cls, year, url, len(rows))
+                return rows
+        _LOGGER.debug("No standings PDF for %s %d yet", cls, year)
+        return []
 
     async def fetch_starting_grid(
-        self, cls: str, year: int | None = None, round_num: int | None = None
+        self,
+        cls: str,
+        year: int | None = None,
+        round_num: int | list[int] | None = None,
     ) -> list[dict[str, Any]]:
         """Download and parse the most recent starting grid / qualifying PDF.
 
-        Tries multiple URL patterns and multiple recent round numbers.
-        Returns empty list if nothing is found (e.g. before the season starts).
+        ``round_num`` may be a single round or a list (most recent first). The
+        coordinator passes the rounds it knows have started, which keeps this
+        to a handful of requests instead of probing every round of the season.
+        Returns [] if nothing is found (e.g. before the season starts).
         """
         import datetime as dt
 
         if year is None:
             year = dt.date.today().year
         if round_num is None:
-            # Caller doesn't know the current round number (calendar fetch runs in
-            # parallel) – probe every possible round this season, most recent first.
             rounds_to_try = list(range(8, 0, -1))
-        else:
+        elif isinstance(round_num, int):
             rounds_to_try = [round_num]
+        else:
+            rounds_to_try = list(round_num)
 
         for rnd in rounds_to_try:
             for url in _grid_urls(cls, year, rnd):
                 data = await self._fetch_bytes(url)
-                if data is not None:
-                    _LOGGER.debug("Found grid PDF at %s", url)
-                    try:
-                        rows = _parse_grid_pdf(data)
-                        if rows:
-                            return rows
-                    except Exception as exc:
-                        _LOGGER.warning("Error parsing grid PDF %s: %s", url, exc)
+                if data is None:
+                    continue
+                _LOGGER.debug("Found grid PDF at %s", url)
+                try:
+                    rows = _parse_grid_pdf(data)
+                    if rows:
+                        return rows
+                except Exception as exc:
+                    _LOGGER.warning("Error parsing grid PDF %s: %s", url, exc)
 
-        _LOGGER.info("No starting grid PDF found for %s %d", cls, year)
+        _LOGGER.debug("No starting grid PDF found for %s %d (rounds %s)", cls, year, rounds_to_try)
         return []
 
     async def fetch_schedule(self, round_num: int, year: int | None = None) -> list[str]:
@@ -234,7 +248,6 @@ class EuroMotoPdfParser:
             if data is None:
                 continue
             try:
-                import io
                 import pdfplumber
                 lines: list[str] = []
                 with pdfplumber.open(io.BytesIO(data)) as pdf:

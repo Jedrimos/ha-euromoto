@@ -23,7 +23,7 @@ _YAML_PATH = pathlib.Path(__file__).parent / "lovelace" / "dashboard.yaml"
 # Dashboard metadata written to both live collection and .storage/lovelace.dashboards
 _DASH_META: dict[str, Any] = {
     "url_path": _DASHBOARD_URL_PATH,
-    "title": "EuroMoto",
+    "title": "IDM",
     "icon": "mdi:racing-helmet",
     "show_in_sidebar": True,
     "require_admin": False,

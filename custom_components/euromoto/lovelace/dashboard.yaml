@@ -1,6 +1,6 @@
-# Euro Moto Dashboard – Mobile-optimiert
+# IDM Dashboard – Mobile-optimiert
 
-title: Euro Moto
+title: IDM
 views:
 
   # ============================================================
@@ -162,6 +162,9 @@ views:
           {% set icons = {'FP1':'🔵','FP2':'🔵','FP3':'🔵','Training':'🔵','PreP':'🟡','Qualifying':'🟡','Superpole':'🟡','Warm-up':'🟠','Race 1':'🏁','Race 2':'🏁'} %}
           **{{ icons.get(s.session,'📋') }} {{ s.session }}** · {{ s.cls }} · 🕐 {{ s.time_start }}{% if s.time_end %} – {{ s.time_end }}{% endif %} Uhr
           {% if cd not in ('unknown','unavailable','none','') %}⏳ Noch **{{ cd }} Min.**{% endif %}
+          {% if state_attr('sensor.euromoto_weekend_schedule', 'schedule_provisional') %}
+          ⚠️ *Vorläufiger Zeitplan (Vorlage aus früherem Event) – offizieller Zeitplan noch nicht veröffentlicht.*
+          {% endif %}
           {% else %}
           *Kein weiteres Event dieses Wochenende*
           {% endif %}
@@ -210,7 +213,8 @@ views:
       - type: markdown
         content: |
           {%- set st = state_attr('sensor.euromoto_sbk_standings', 'standings') or [] -%}
-          ## 🏆 Euro Moto Superbike
+          {%- set yr = state_attr('sensor.euromoto_sbk_standings', 'season') -%}
+          ## 🏆 IDM Superbike {{ yr or '' }}{% if state_attr('sensor.euromoto_sbk_standings', 'is_previous_season') %} (Endstand){% endif %}
           {% if st %}
           {% for r in st -%}
           **{{ r.pos }}.** {{ r.flag }} {{ r.name }} — #{{ r.number }} · {{ r.bike }} · **{{ r.points }} Pkt**
@@ -220,7 +224,8 @@ views:
       - type: markdown
         content: |
           {%- set st = state_attr('sensor.euromoto_ssp_standings', 'standings') or [] -%}
-          ## 🏆 Euro Moto Supersport
+          {%- set yr = state_attr('sensor.euromoto_ssp_standings', 'season') -%}
+          ## 🏆 IDM Supersport {{ yr or '' }}{% if state_attr('sensor.euromoto_ssp_standings', 'is_previous_season') %} (Endstand){% endif %}
           {% if st %}
           {% for r in st -%}
           **{{ r.pos }}.** {{ r.flag }} {{ r.name }} — #{{ r.number }} · {{ r.bike }} · **{{ r.points }} Pkt**
@@ -310,7 +315,7 @@ views:
           ## 🏍️ Meine Favoriten
 
           Startnummern eintragen unter:
-          **Einstellungen → Integrationen → EuroMoto → Konfigurieren**
+          **Einstellungen → Integrationen → IDM → Konfigurieren**
           Beispiel: `94, 52, 77`
 
       # Favorit #94 – ersetze die Nummer durch deine Startnummer(n)
@@ -329,14 +334,15 @@ views:
           ## Fahrer #94
 
           *Noch kein Fahrer mit dieser Nummer in den Standings gefunden.*
-          *Startnummer unter Einstellungen → Integrationen → EuroMoto konfigurieren.*
+          *Startnummer unter Einstellungen → Integrationen → IDM konfigurieren.*
           {% endif %}
 
       # Top 10 Superbike
       - type: markdown
         content: |
           {%- set st = state_attr('sensor.euromoto_sbk_standings', 'standings') or [] -%}
-          ## 🏆 Superbike Top 10
+          {%- set yr = state_attr('sensor.euromoto_sbk_standings', 'season') -%}
+          ## 🏆 Superbike Top 10 {{ yr or '' }}{% if state_attr('sensor.euromoto_sbk_standings', 'is_previous_season') %} (Endstand){% endif %}
           {% if st %}
           {% for r in st[:10] -%}
           **{{ r.pos }}.** {{ r.flag }} {{ r.name }} — **{{ r.points }} Pkt**
@@ -353,7 +359,7 @@ views:
 
       - type: markdown
         content: |
-          ## ℹ️ Euro Moto Integration
+          ## ℹ️ IDM Integration
 
           **Aktualisierung:**
           - Normal: alle 6 Stunden
@@ -366,4 +372,4 @@ views:
           - Live-Timing: livetiming.raceresults.de
 
           **Konfiguration:**
-          Einstellungen → Integrationen → EuroMoto → Konfigurieren
+          Einstellungen → Integrationen → IDM → Konfigurieren

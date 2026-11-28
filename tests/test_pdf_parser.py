@@ -246,3 +246,46 @@ class TestFetchStandings:
         parser = EuroMotoPdfParser(mock_session)
         result = await parser.fetch_starting_grid("Superbike", 2026, round_num=1)
         assert result == []
+
+
+class TestStandingsTemplates:
+    def test_idm_spelling_is_tried_for_2027(self):
+        from custom_components.euromoto.pdf_parser import _pdf_urls
+        urls = _pdf_urls("Superbike", 2027)
+        assert any("01%20IDM" in u and "IDM_SUPERBIKE" in u for u in urls)
+        assert urls[0] == _pdf_url("Superbike", 2027)
+
+    @pytest.mark.asyncio
+    async def test_falls_through_to_second_template(self):
+        from custom_components.euromoto.pdf_parser import EuroMotoPdfParser, _pdf_urls
+        parser = EuroMotoPdfParser(MagicMock())
+        urls = _pdf_urls("Superbike", 2027)
+        seen = []
+
+        async def fake_fetch(url):
+            seen.append(url)
+            return b"pdf" if url == urls[1] else None
+
+        row = [{"pos": 1, "name": "X"}]
+        with patch.object(parser, "_fetch_bytes", side_effect=fake_fetch), \
+             patch("custom_components.euromoto.pdf_parser._parse_standings_pdf", return_value=row):
+            assert await parser.fetch_standings("Superbike", 2027) == row
+        assert seen == urls[:2]
+
+
+class TestGridRounds:
+    @pytest.mark.asyncio
+    async def test_only_requested_rounds_probed(self):
+        from custom_components.euromoto.pdf_parser import EuroMotoPdfParser
+        parser = EuroMotoPdfParser(MagicMock())
+        seen = []
+
+        async def fake_fetch(url):
+            seen.append(url)
+            return None
+
+        with patch.object(parser, "_fetch_bytes", side_effect=fake_fetch):
+            assert await parser.fetch_starting_grid("Superbike", 2027, [3, 2]) == []
+        assert all("/03%20" in u or "/02%20" in u for u in seen)
+        # both the IDM and the EURO MOTO folder spellings are tried
+        assert any("EURO%20MOTO" in u for u in seen) and any("%20IDM/" in u for u in seen)

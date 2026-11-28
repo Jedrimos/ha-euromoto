@@ -1,4 +1,4 @@
-"""Binary sensor platform for EURO MOTO / IDM."""
+"""Binary sensor platform for IDM (2026: Euro Moto)."""
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -21,12 +21,13 @@ from .const import (
 )
 from .coordinator import EuroMotoCoordinator
 from .scraper import TrackEvent
+from .util import now_local, today_local
 
-_DEVICE_INFO = DeviceInfo(identifiers={(DOMAIN, "euromoto")}, name="EuroMoto")
+_DEVICE_INFO = DeviceInfo(identifiers={(DOMAIN, "euromoto")}, name="IDM")
 
 
 def _active_event(calendar: list[TrackEvent]) -> TrackEvent | None:
-    today = date.today()
+    today = today_local()
     for ev in calendar:
         if ev.date_start.date() <= today <= ev.date_end.date():
             return ev
@@ -37,7 +38,7 @@ def _session_state(
     schedule: list[dict], event_start: date
 ) -> tuple[bool, bool, dict | None]:
     """Return (any_session_active, race_active, session_dict) for the current moment."""
-    now = datetime.now()
+    now = now_local()
     day_key = WEEKDAY_DAY.get(now.weekday())
     if not day_key:
         return False, False, None
@@ -73,7 +74,7 @@ async def async_setup_entry(
         RaceWeekendBinarySensor(coordinator),
         SessionActiveBinarySensor(coordinator),
         RaceActiveBinarySensor(coordinator),
-    ], update_before_add=True)
+    ])
 
 
 class _EuroMotoBinarySensor(
@@ -85,23 +86,41 @@ class _EuroMotoBinarySensor(
     def __init__(self, coordinator: EuroMotoCoordinator, unique_suffix: str) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"euromoto_{unique_suffix}"
-        self._cached_ev: TrackEvent | None = None
-        self._cached_session: tuple[bool, bool, dict | None] = (False, False, None)
 
-    def _handle_coordinator_update(self) -> None:
-        """Compute shared state once per coordinator push, before HA reads properties."""
-        self._cached_ev = _active_event(self.coordinator.data.calendar)
-        if self._cached_ev:
-            self._cached_session = _session_state(
-                self.coordinator.data.schedule, self._cached_ev.date_start.date()
-            )
-        else:
-            self._cached_session = (False, False, None)
-        super()._handle_coordinator_update()
+    async def async_added_to_hass(self) -> None:
+        """Re-evaluate every minute.
+
+        Session/race state depends on the clock. Previously it was only
+        recomputed on coordinator refreshes (every 30 min on race weekends),
+        so sessions switched on/off up to half an hour late - or were missed
+        entirely when shorter than the refresh interval.
+        """
+        await super().async_added_to_hass()
+        from homeassistant.helpers.event import async_track_time_interval
+
+        @callback
+        def _tick(_now) -> None:
+            self.async_write_ha_state()
+
+        self.async_on_remove(
+            async_track_time_interval(self.hass, _tick, timedelta(minutes=1))
+        )
+
+    @property
+    def _cached_ev(self) -> TrackEvent | None:
+        data = self.coordinator.data
+        return _active_event(data.calendar) if data else None
+
+    @property
+    def _cached_session(self) -> tuple[bool, bool, dict | None]:
+        ev = self._cached_ev
+        if not ev:
+            return False, False, None
+        return _session_state(self.coordinator.data.schedule, ev.date_start.date())
 
 
 class RaceWeekendBinarySensor(_EuroMotoBinarySensor):
-    _attr_name = "EuroMoto Race Weekend"
+    _attr_name = "IDM Race Weekend"
     _attr_icon = "mdi:racing-helmet"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
 
@@ -128,7 +147,7 @@ class RaceWeekendBinarySensor(_EuroMotoBinarySensor):
 
 
 class SessionActiveBinarySensor(_EuroMotoBinarySensor):
-    _attr_name = "EuroMoto Session Active"
+    _attr_name = "IDM Session Active"
     _attr_icon = "mdi:timer-play"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
 
@@ -156,7 +175,7 @@ class SessionActiveBinarySensor(_EuroMotoBinarySensor):
 
 
 class RaceActiveBinarySensor(_EuroMotoBinarySensor):
-    _attr_name = "EuroMoto Race Active"
+    _attr_name = "IDM Race Active"
     _attr_icon = "mdi:flag-checkered"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
 

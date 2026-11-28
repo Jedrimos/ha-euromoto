@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Euro Moto einrichten",
+        "title": "IDM (Euro Moto) einrichten",
         "description": "Wähle die Klassen und optionale Lieblingsfahrer.",
         "data": {
           "Superbike": "Superbike Standings",
@@ -13,13 +13,13 @@
       }
     },
     "abort": {
-      "single_instance_allowed": "Nur eine Instanz von Euro Moto ist erlaubt."
+      "single_instance_allowed": "Nur eine Instanz von IDM (Euro Moto) ist erlaubt."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Euro Moto Optionen",
+        "title": "IDM (Euro Moto) Optionen",
         "data": {
           "Superbike": "Superbike Standings",
           "Supersport": "Supersport Standings",

@@ -1,7 +1,10 @@
-# EURO MOTO / IDM – Home Assistant Integration
+# IDM (2026: Euro Moto) – Home Assistant Integration
 
 Eine HACS Custom Component für Home Assistant, die Daten der
-**Internationalen Deutschen Motorradmeisterschaft (IDM / EURO MOTO)** bereitstellt.
+**Internationalen Deutschen Motorradmeisterschaft (IDM)** bereitstellt.
+Die Serie lief 2026 unter dem Namen *Euro Moto* und heißt ab 2027 (Veranstalter: ADAC)
+wieder IDM. Die Integration kommt mit beiden Namen klar – Entity-IDs (`sensor.euromoto_*`)
+bleiben unverändert, damit bestehende Dashboards und Automationen weiterlaufen.
 
 [![HACS Validation](https://github.com/Jedrimos/ha-euromoto/actions/workflows/validate.yml/badge.svg)](https://github.com/Jedrimos/ha-euromoto/actions/workflows/validate.yml)
 
@@ -9,7 +12,7 @@ Eine HACS Custom Component für Home Assistant, die Daten der
 
 ## Was macht diese Integration?
 
-Die Integration ruft folgende Daten von `euromoto.racing` ab und stellt sie als Home-Assistant-Sensoren bereit:
+Die Integration ruft folgende Daten von `euromoto.racing` / `idm.de` und `results.bike-promotion.com` ab und stellt sie als Home-Assistant-Sensoren bereit:
 
 - **Rennkalender** – alle Rennwochenenden der aktuellen Saison mit Datum, Strecke und Status
 - **Nächstes Event** – detaillierte Streckeninfos (Länge, Kurven, Adresse) und Links zu Tickets/Livestream
@@ -17,6 +20,24 @@ Die Integration ruft folgende Daten von `euromoto.racing` ab und stellt sie als 
 - **Rennwochenende-Sensor** – aktiv/inaktiv, ideal für Automationen
 
 Daten werden alle **6 Stunden** aktualisiert, während eines Rennwochenendes alle **30 Minuten**.
+Session-/Rennen-aktiv-Sensoren und der Countdown werden zusätzlich **jede Minute** neu bewertet.
+
+### Saisonwechsel
+
+- Der Kalender von der Website wird mit einem fest hinterlegten Kalender pro Saison (`const.py`,
+  `CALENDAR_FALLBACKS`) zusammengeführt. Listet die Website eine Saison noch nicht (z. B. im Winter,
+  wenn sie noch die alte Saison zeigt), kommen die Termine aus dem hinterlegten Kalender.
+  Der **IDM-Kalender 2027** ist bereits hinterlegt.
+- Die „aktive Saison" ist die des nächsten anstehenden Events. Im Winter 2026/27 zeigen Kalender- und
+  Next-Event-Sensoren also schon 2027.
+- Bis die ersten Punktestände der neuen Saison veröffentlicht sind, zeigen die Standings-Sensoren den
+  **Endstand der Vorsaison** (Attribute `season` und `is_previous_season`).
+- Solange der offizielle Zeitplan eines Wochenendes nicht veröffentlicht ist, wird eine Vorlage aus
+  einem früheren Event verwendet – erkennbar an `schedule_provisional: true` bzw. `schedule_source: fallback`.
+
+**Für jede neue Saison:** neuen Block `CALENDAR_FALLBACK_<Jahr>` in `const.py` ergänzen, in
+`CALENDAR_FALLBACKS` eintragen und ggf. neue Strecken in `KNOWN_TRACK_SLUGS`, `TRACK_SLUG_ALIASES`,
+`TRACK_COORDINATES` und `TRACK_DATA_FALLBACK` ergänzen.
 
 ---
 
@@ -31,7 +52,7 @@ Daten werden alle **6 Stunden** aktualisiert, während eines Rennwochenendes all
 
 ### Schritt 2 – Integration installieren
 
-1. In HACS nach **EURO MOTO / IDM** suchen
+1. In HACS nach **IDM (Euro Moto)** suchen
 2. **Herunterladen** klicken
 3. Home Assistant neu starten
 
@@ -171,9 +192,10 @@ automation:
 
 ## Known Limitations
 
-- **Live-Timing:** Das Echtzeit-Timing (`livetiming.raceresults.de`) ist noch nicht implementiert. Der Sensor zeigt nur den Link. Ein WebSocket-Protokoll muss noch reverse-engineered werden.
-- **Standings-Aktualisierung:** Die Meisterschaftsstände werden nur nach abgeschlossenen Rennwochenenden veröffentlicht. Unmittelbar zu Saisonbeginn (vor dem ersten Rennen) sind die Standings leer.
-- **Website-Struktur:** Die Seite `euromoto.racing` basiert auf WordPress. Bei größeren Layout-Änderungen kann das Parsing fehlschlagen. Fehler werden im HA-Log protokolliert, die Integration stürzt nicht ab.
+- **Live-Timing:** Die Live-Timing-Anbindung ist experimentell (reverse-engineered SignalR-Protokoll) und kann bei Änderungen beim Anbieter ausfallen.
+- **Standings-Aktualisierung:** Die Meisterschaftsstände werden nur nach abgeschlossenen Rennwochenenden veröffentlicht. Vor dem ersten Rennen einer Saison wird der Endstand der Vorsaison angezeigt.
+- **Ergebnis-Ordner 2027:** Die genauen Datei-/Ordnernamen auf `results.bike-promotion.com` für 2027 sind noch nicht bekannt. Es werden sowohl die „EURO MOTO"- als auch die „IDM"-Schreibweisen probiert; sollte der Veranstalter etwas ganz anderes verwenden, muss `PDF_URL_TEMPLATES` in `const.py` angepasst werden.
+- **Website-Struktur:** Die Seite `euromoto.racing` basiert auf WordPress; ob sie 2027 weiterbetrieben wird, ist offen (dann greift der hinterlegte Kalender). Bei größeren Layout-Änderungen kann das Parsing fehlschlagen. Fehler werden im HA-Log protokolliert, die Integration stürzt nicht ab.
 - **PDF-Verfügbarkeit:** Ergebnis-PDFs werden nach jedem Rennwochenende manuell hochgeladen. Es kann einige Stunden dauern bis sie verfügbar sind.
 
 ---

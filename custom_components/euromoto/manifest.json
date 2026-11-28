@@ -1,12 +1,17 @@
 {
   "domain": "euromoto",
-  "name": "Euro Moto",
-  "version": "0.2.0",
+  "name": "IDM (Euro Moto)",
+  "version": "0.3.0",
   "homeassistant": "2024.1.0",
   "documentation": "https://github.com/Jedrimos/ha-euromoto",
   "issue_tracker": "https://github.com/Jedrimos/ha-euromoto/issues",
-  "requirements": ["beautifulsoup4==4.12.3", "pdfplumber==0.11.4"],
-  "codeowners": ["@Jedrimos"],
-  "iot_class": "cloud_push",
+  "requirements": [
+    "beautifulsoup4==4.12.3",
+    "pdfplumber==0.11.4"
+  ],
+  "codeowners": [
+    "@Jedrimos"
+  ],
+  "iot_class": "cloud_polling",
   "config_flow": true
 }

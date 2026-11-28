@@ -169,9 +169,11 @@ DIV_CALENDAR_HTML = """
 
 
 class TestCalendarFallback:
-    def test_fallback_has_seven_events(self):
+    def test_fallback_has_seven_events_per_season(self):
         events = _calendar_fallback()
-        assert len(events) == 7
+        assert sum(1 for e in events if e.season == 2026) == 7
+        assert sum(1 for e in events if e.season == 2027) == 7
+        assert all(e.source == "fallback" for e in events)
 
     def test_fallback_starts_with_sachsenring(self):
         events = _calendar_fallback()
@@ -182,6 +184,7 @@ class TestCalendarFallback:
     def test_fallback_ends_with_hockenheim(self):
         events = _calendar_fallback()
         assert "Hockenheim" in events[-1].name
+        assert events[-1].season == 2027
 
     def test_fallback_countries(self):
         events = _calendar_fallback()

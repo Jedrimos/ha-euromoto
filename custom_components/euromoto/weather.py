@@ -12,7 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import EuroMotoCoordinator
 
-_DEVICE_INFO = DeviceInfo(identifiers={(DOMAIN, "euromoto")}, name="EuroMoto")
+_DEVICE_INFO = DeviceInfo(identifiers={(DOMAIN, "euromoto")}, name="IDM")
 
 
 async def async_setup_entry(
@@ -21,11 +21,11 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: EuroMotoCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([TrackWeatherEntity(coordinator)], update_before_add=True)
+    async_add_entities([TrackWeatherEntity(coordinator)])
 
 
 class TrackWeatherEntity(CoordinatorEntity[EuroMotoCoordinator], WeatherEntity):
-    _attr_name = "EuroMoto Track Weather"
+    _attr_name = "IDM Track Weather"
     _attr_unique_id = "euromoto_track_weather"
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_native_wind_speed_unit = UnitOfSpeed.KILOMETERS_PER_HOUR

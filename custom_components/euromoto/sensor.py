@@ -1,8 +1,8 @@
-"""Sensor platform for EURO MOTO / IDM."""
+"""Sensor platform for the IDM (2026: Euro Moto) integration."""
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
@@ -29,12 +29,13 @@ from .const import (
 from .coordinator import EuroMotoCoordinator, EuroMotoData
 from .livetiming import us_to_laptime
 from .scraper import TrackEvent
+from .util import now_local, series_name, today_local
 
 _LOGGER = logging.getLogger(__name__)
 
 _DEVICE_INFO = DeviceInfo(
     identifiers={(DOMAIN, "euromoto")},
-    name="EuroMoto",
+    name="IDM",
 )
 
 _CLASS_SHORT = {
@@ -85,11 +86,11 @@ async def async_setup_entry(
     entities.append(LiveLeaderboardSensor(coordinator))
     entities.append(LiveIncidentsSensor(coordinator))
 
-    async_add_entities(entities, update_before_add=True)
+    async_add_entities(entities)
 
 
 def _event_status(event: TrackEvent) -> str:
-    today = date.today()
+    today = today_local()
     start = event.date_start.date()
     end = event.date_end.date()
     if end < today:
@@ -100,7 +101,7 @@ def _event_status(event: TrackEvent) -> str:
 
 
 def _next_event(data: EuroMotoData) -> TrackEvent | None:
-    today = date.today()
+    today = today_local()
     upcoming = [e for e in data.calendar if e.date_end.date() >= today]
     return upcoming[0] if upcoming else None
 
@@ -121,7 +122,7 @@ class _EuroMotoSensor(CoordinatorEntity[EuroMotoCoordinator], SensorEntity):
 
 class NextEventSensor(_EuroMotoSensor):
     _attr_icon = "mdi:racing-helmet"
-    _attr_name = "EuroMoto Next Event"
+    _attr_name = "IDM Next Event"
 
     def __init__(self, coordinator: EuroMotoCoordinator) -> None:
         super().__init__(coordinator, "next_event")
@@ -136,7 +137,7 @@ class NextEventSensor(_EuroMotoSensor):
         event = _next_event(self.coordinator.data)
         if not event:
             return {}
-        today = date.today()
+        today = today_local()
         start = event.date_start.date()
         end = event.date_end.date()
         days_until = max(0, (start - today).days)
@@ -155,6 +156,10 @@ class NextEventSensor(_EuroMotoSensor):
 
         country = event.country
         return {
+            "series": series_name(event.season),
+            "season": event.season,
+            "round": event.round or None,
+            "data_source": event.source,
             "date_start": event.date_start.date().isoformat(),
             "date_end": event.date_end.date().isoformat(),
             "days_until": days_until,
@@ -179,7 +184,7 @@ class NextEventSensor(_EuroMotoSensor):
 
 class SeasonCalendarSensor(_EuroMotoSensor):
     _attr_icon = "mdi:calendar-month"
-    _attr_name = "EuroMoto Season Calendar"
+    _attr_name = "IDM Season Calendar"
     _attr_native_unit_of_measurement = "events"
 
     def __init__(self, coordinator: EuroMotoCoordinator) -> None:
@@ -187,30 +192,32 @@ class SeasonCalendarSensor(_EuroMotoSensor):
 
     @property
     def native_value(self) -> int:
-        today = date.today()
+        today = today_local()
         return sum(1 for e in self.coordinator.data.calendar if e.date_end.date() >= today)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         data = self.coordinator.data
-        today = date.today()
+        today = today_local()
         total = len(data.calendar)
         completed = sum(1 for e in data.calendar if e.date_end.date() < today)
 
         return {
             "season": data.season,
+            "series": series_name(data.season),
             "total_events": total,
             "completed_events": completed,
             "remaining_events": total - completed,
             "events": [
                 {
-                    "round": i + 1,
+                    "round": e.round or i + 1,
                     "name": e.name,
                     "date_start": e.date_start.date().isoformat(),
                     "date_end": e.date_end.date().isoformat(),
                     "country": e.country,
                     "country_flag": _flag(e.country),
                     "status": _event_status(e),
+                    "data_source": e.source,
                 }
                 for i, e in enumerate(data.calendar)
             ],
@@ -225,7 +232,7 @@ class StandingsSensor(_EuroMotoSensor):
     _attr_icon = "mdi:trophy"
 
     _SUFFIX_MAP = {CLASS_SUPERBIKE: "sbk_standings", CLASS_SUPERSPORT: "ssp_standings", CLASS_SPORTBIKE: "spb_standings"}
-    _NAME_MAP = {CLASS_SUPERBIKE: "EuroMoto SBK Standings", CLASS_SUPERSPORT: "EuroMoto SSP Standings", CLASS_SPORTBIKE: "EuroMoto SPB Standings"}
+    _NAME_MAP = {CLASS_SUPERBIKE: "IDM SBK Standings", CLASS_SUPERSPORT: "IDM SSP Standings", CLASS_SPORTBIKE: "IDM SPB Standings"}
 
     def __init__(self, coordinator: EuroMotoCoordinator, cls: str) -> None:
         super().__init__(coordinator, self._SUFFIX_MAP.get(cls, f"{cls.lower()}_standings"))
@@ -243,10 +250,14 @@ class StandingsSensor(_EuroMotoSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data
+        standings_season = data.standings_season.get(self._cls, data.season)
         return {
             "class": self._cls,
-            "season": self.coordinator.data.season,
-            "last_updated": datetime.now(timezone.utc).isoformat(),
+            "season": standings_season,
+            # True in the off-season / before round 1: table is last year's final result
+            "is_previous_season": standings_season != data.season,
+            "last_updated": data.last_updated,
             "standings": self._standings,
         }
 
@@ -259,7 +270,7 @@ class AllRidersSensor(_EuroMotoSensor):
     _attr_icon = "mdi:account-group"
 
     _SUFFIX_MAP = {CLASS_SUPERBIKE: "sbk_riders", CLASS_SUPERSPORT: "ssp_riders", CLASS_SPORTBIKE: "spb_riders"}
-    _NAME_MAP = {CLASS_SUPERBIKE: "EuroMoto SBK Riders", CLASS_SUPERSPORT: "EuroMoto SSP Riders", CLASS_SPORTBIKE: "EuroMoto SPB Riders"}
+    _NAME_MAP = {CLASS_SUPERBIKE: "IDM SBK Riders", CLASS_SUPERSPORT: "IDM SSP Riders", CLASS_SPORTBIKE: "IDM SPB Riders"}
 
     def __init__(self, coordinator: EuroMotoCoordinator, cls: str) -> None:
         super().__init__(coordinator, self._SUFFIX_MAP.get(cls, f"{cls.lower()}_riders"))
@@ -318,7 +329,7 @@ class DriverPositionSensor(_EuroMotoSensor):
         super().__init__(coordinator, f"{short}_p{pos}")
         self._cls = cls
         self._pos = pos
-        self._attr_name = f"EuroMoto {_CLASS_SHORT.get(cls, cls.lower()).upper()} P{pos}"
+        self._attr_name = f"IDM {_CLASS_SHORT.get(cls, cls.lower()).upper()} P{pos}"
 
     def _entry(self) -> dict[str, Any] | None:
         for r in self.coordinator.data.standings.get(self._cls, []):
@@ -356,7 +367,7 @@ class StartingGridSensor(_EuroMotoSensor):
     _attr_icon = "mdi:flag-checkered"
 
     _SUFFIX_MAP = {CLASS_SUPERBIKE: "sbk_grid", CLASS_SUPERSPORT: "ssp_grid", CLASS_SPORTBIKE: "spb_grid"}
-    _NAME_MAP = {CLASS_SUPERBIKE: "EuroMoto SBK Grid", CLASS_SUPERSPORT: "EuroMoto SSP Grid", CLASS_SPORTBIKE: "EuroMoto SPB Grid"}
+    _NAME_MAP = {CLASS_SUPERBIKE: "IDM SBK Grid", CLASS_SUPERSPORT: "IDM SSP Grid", CLASS_SPORTBIKE: "IDM SPB Grid"}
 
     def __init__(self, coordinator: EuroMotoCoordinator, cls: str) -> None:
         super().__init__(coordinator, self._SUFFIX_MAP.get(cls, f"{cls.lower()}_grid"))
@@ -388,7 +399,7 @@ class FavoriteRiderSensor(_EuroMotoSensor):
         super().__init__(coordinator, f"favorite_rider_{rider_number}")
         self._rider_number = rider_number
         self._enabled_classes = enabled_classes
-        self._attr_name = f"EuroMoto Rider #{rider_number}"
+        self._attr_name = f"IDM Rider #{rider_number}"
         self.entity_id = f"sensor.euromoto_rider_{rider_number}"
 
     def _find(self) -> tuple[str, dict[str, Any]] | None:
@@ -447,14 +458,14 @@ class FavoriteRiderSensor(_EuroMotoSensor):
 
 class RaceWeekendSensor(_EuroMotoSensor):
     _attr_icon = "mdi:flag-checkered"
-    _attr_name = "EuroMoto Race Weekend"
+    _attr_name = "IDM Race Weekend"
 
     def __init__(self, coordinator: EuroMotoCoordinator) -> None:
         super().__init__(coordinator, "race_weekend")
 
     @property
     def native_value(self) -> str:
-        today = date.today()
+        today = today_local()
         for e in self.coordinator.data.calendar:
             if e.date_start.date() <= today <= e.date_end.date():
                 return "active"
@@ -462,7 +473,7 @@ class RaceWeekendSensor(_EuroMotoSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        today = date.today()
+        today = today_local()
         active_event: TrackEvent | None = None
         for e in self.coordinator.data.calendar:
             if e.date_start.date() <= today <= e.date_end.date():
@@ -500,7 +511,7 @@ _SESSION_ICON = {
 
 def _event_start(calendar: list) -> date | None:
     """Return the start date of the next or current event."""
-    today = date.today()
+    today = today_local()
     for ev in calendar:
         if ev.date_end.date() >= today:
             return ev.date_start.date()
@@ -513,7 +524,7 @@ def _sessions_for_day(schedule: list[dict], day: str) -> list[dict]:
 
 def _next_session(schedule: list[dict], event_date_start: date) -> dict | None:
     """Return the first session that hasn't finished yet."""
-    now = datetime.now()
+    now = now_local()
     for day_key, weekday_offset in DAY_MAP.items():
         session_date = event_date_start + timedelta(
             days=(weekday_offset - event_date_start.weekday()) % 7
@@ -537,7 +548,7 @@ def _upcoming_session(
     schedule: list[dict], event_date_start: date
 ) -> tuple[int | None, dict | None]:
     """Return (minutes_until_start, session) for the next session not yet started."""
-    now = datetime.now()
+    now = now_local()
     for day_key, weekday_offset in DAY_MAP.items():
         delta = (weekday_offset - event_date_start.weekday()) % 7
         session_date = event_date_start + timedelta(days=delta)
@@ -557,13 +568,9 @@ def _upcoming_session(
 # Session Countdown Sensor – minutes until the next session starts
 # ---------------------------------------------------------------------------
 
-class SessionCountdownSensor(_EuroMotoSensor):
-    _attr_icon = "mdi:timer-sand"
-    _attr_name = "EuroMoto Session Countdown"
-    _attr_native_unit_of_measurement = "min"
-
-    def __init__(self, coordinator: EuroMotoCoordinator) -> None:
-        super().__init__(coordinator, "session_countdown")
+class _MinuteTickMixin:
+    """Re-evaluate state every minute – session state depends on the clock,
+    not only on coordinator refreshes (which run every 30 min to 6 h)."""
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -576,6 +583,15 @@ class SessionCountdownSensor(_EuroMotoSensor):
         self.async_on_remove(
             async_track_time_interval(self.hass, _push_update, timedelta(minutes=1))
         )
+
+
+class SessionCountdownSensor(_MinuteTickMixin, _EuroMotoSensor):
+    _attr_icon = "mdi:timer-sand"
+    _attr_name = "IDM Session Countdown"
+    _attr_native_unit_of_measurement = "min"
+
+    def __init__(self, coordinator: EuroMotoCoordinator) -> None:
+        super().__init__(coordinator, "session_countdown")
 
     def _values(self) -> tuple[int | None, dict | None]:
         start = _event_start(self.coordinator.data.calendar)
@@ -599,12 +615,13 @@ class SessionCountdownSensor(_EuroMotoSensor):
             "day": _DAY_DE.get(s.get("day", ""), s.get("day", "")),
             "time_start": s.get("time_start"),
             "time_end": s.get("time_end"),
+            "schedule_provisional": self.coordinator.data.schedule_source == "fallback",
         }
 
 
-class WeekendScheduleSensor(_EuroMotoSensor):
+class WeekendScheduleSensor(_MinuteTickMixin, _EuroMotoSensor):
     _attr_icon = "mdi:calendar-clock"
-    _attr_name = "EuroMoto Weekend Schedule"
+    _attr_name = "IDM Weekend Schedule"
 
     def __init__(self, coordinator: EuroMotoCoordinator) -> None:
         super().__init__(coordinator, "weekend_schedule")
@@ -645,6 +662,10 @@ class WeekendScheduleSensor(_EuroMotoSensor):
             }
 
         return {
+            # "fallback" = timetable copied from an earlier event, NOT the
+            # published one for this weekend – times are indicative only.
+            "schedule_source": self.coordinator.data.schedule_source,
+            "schedule_provisional": self.coordinator.data.schedule_source == "fallback",
             "next_session": _next_session(schedule, start) if start else None,
             "friday": [_format(s) for s in _sessions_for_day(schedule, "friday")],
             "saturday": [_format(s) for s in _sessions_for_day(schedule, "saturday")],
@@ -666,7 +687,7 @@ _FLAG_ICON = {
 
 class LiveFlagSensor(_EuroMotoSensor):
     _attr_icon = "mdi:flag"
-    _attr_name = "EuroMoto Live Flag"
+    _attr_name = "IDM Live Flag"
 
     def __init__(self, coordinator: EuroMotoCoordinator) -> None:
         super().__init__(coordinator, "live_flag")
@@ -693,7 +714,7 @@ class LiveFlagSensor(_EuroMotoSensor):
 
 class LiveSessionSensor(_EuroMotoSensor):
     _attr_icon = "mdi:timer-play"
-    _attr_name = "EuroMoto Live Session"
+    _attr_name = "IDM Live Session"
 
     def __init__(self, coordinator: EuroMotoCoordinator) -> None:
         super().__init__(coordinator, "live_session")
@@ -723,7 +744,7 @@ class LiveSessionSensor(_EuroMotoSensor):
 
 class LiveLeaderboardSensor(_EuroMotoSensor):
     _attr_icon = "mdi:format-list-numbered"
-    _attr_name = "EuroMoto Live Leaderboard"
+    _attr_name = "IDM Live Leaderboard"
 
     def __init__(self, coordinator: EuroMotoCoordinator) -> None:
         super().__init__(coordinator, "live_leaderboard")
@@ -764,7 +785,7 @@ class LiveLeaderboardSensor(_EuroMotoSensor):
 
 class LiveIncidentsSensor(_EuroMotoSensor):
     _attr_icon = "mdi:alert-circle-outline"
-    _attr_name = "EuroMoto Live Incidents"
+    _attr_name = "IDM Live Incidents"
 
     def __init__(self, coordinator: EuroMotoCoordinator) -> None:
         super().__init__(coordinator, "live_incidents")

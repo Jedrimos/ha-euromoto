@@ -1,4 +1,4 @@
-"""HTML scraper for euromoto.racing."""
+"""HTML scraper for the IDM / Euro Moto websites."""
 from __future__ import annotations
 
 import logging
@@ -12,8 +12,8 @@ from bs4 import BeautifulSoup
 
 from .const import (
     BASE_URL,
-    CALENDAR_FALLBACK_2026,
-    CALENDAR_URL,
+    CALENDAR_FALLBACKS,
+    CALENDAR_URL_CANDIDATES,
     COUNTRY_HINTS,
     MYLAPS_EVENT_IDS,
     RESULTS_BASE_URL,
@@ -22,6 +22,7 @@ from .const import (
     SCRAPER_HEADERS,
     TRACK_URL_TEMPLATE,
 )
+from .util import slug_for_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,6 +41,18 @@ class TrackEvent:
     track_url: str | None
     country: str | None
     details: dict[str, Any] = field(default_factory=dict)
+    round: int = 0          # 1-based round within its season (set by the coordinator)
+    source: str = "website"  # "website" or "fallback"
+
+    @property
+    def season(self) -> int:
+        return self.date_start.year
+
+    @property
+    def slug(self) -> str | None:
+        if self.track_url:
+            return self.track_url.rstrip("/").rsplit("/", 1)[-1]
+        return slug_for_name(self.name)
 
 
 def _parse_date_range(raw: str) -> tuple[datetime, datetime] | None:
@@ -386,17 +399,29 @@ class EuroMotoScraper:
             return None
 
     async def fetch_calendar(self) -> list[TrackEvent]:
-        html = await self._get(CALENDAR_URL)
-        events: list[TrackEvent] = []
-        if html:
+        """Scrape the calendar and merge it with the hardcoded season calendars.
+
+        A season the website lists wins over the fallback for that year; any
+        season the website doesn't (yet) list comes from the fallback. That way
+        next season's dates appear as soon as they are known here, even while
+        the official site still shows the season that just ended.
+        """
+        scraped: list[TrackEvent] = []
+        for url in CALENDAR_URL_CANDIDATES:
+            html = await self._get(url)
+            if not html:
+                continue
             try:
-                events = _parse_calendar(html)
+                scraped = _parse_calendar(html)
             except Exception as exc:
-                _LOGGER.error("Error parsing calendar: %s", exc)
-        if not events:
-            _LOGGER.info("Calendar scrape returned no events – using hardcoded 2026 fallback")
-            events = _calendar_fallback()
-        return events
+                _LOGGER.warning("Error parsing calendar from %s: %s", url, exc)
+                scraped = []
+            if scraped:
+                _LOGGER.debug("Calendar: %d events scraped from %s", len(scraped), url)
+                break
+        if not scraped:
+            _LOGGER.info("Calendar scrape returned no events – using hardcoded season calendars")
+        return merge_calendars(scraped, _calendar_fallback())
 
     async def fetch_track_details(self, slug: str) -> dict[str, Any]:
         url = TRACK_URL_TEMPLATE.format(slug=slug)
@@ -416,9 +441,7 @@ class EuroMotoScraper:
         scraping usually yields nothing.  We therefore also look for PDF
         download links that the track page may contain.
         """
-        slug = None
-        if event.track_url:
-            slug = event.track_url.rstrip("/").rsplit("/", 1)[-1]
+        slug = event.slug
 
         candidates: list[str] = []
         if slug:
@@ -483,8 +506,7 @@ class EuroMotoScraper:
             href: str = a["href"]
             text = a.get_text(strip=True).lower().replace(" ", "").replace("-", "")
             if slug_lower in text or slug_lower in href.lower():
-                import re as _re
-                m = _re.search(r"eventid[,=](\d+)", href)
+                m = re.search(r"eventid[,=](\d+)", href)
                 if m:
                     eid = int(m.group(1))
                     MYLAPS_EVENT_IDS[slug] = eid  # cache for this session
@@ -695,9 +717,19 @@ def _make_event(date_raw: str, name_raw: str, track_url: str | None) -> TrackEve
     if not parsed:
         return None
     date_start, date_end = parsed
-    clean_name = name_raw
+    # A race weekend is 1–4 days; anything else is a date range from some
+    # other text block (news, ticket sale periods, ...).
+    if not 0 <= (date_end - date_start).days <= 4:
+        return None
+    clean_name = re.sub(r"\s+", " ", name_raw).strip(" -–|,:")
     for hint in ("(CZ)", "(NL)", "(DE)"):
         clean_name = clean_name.replace(hint, "").strip()
+    if not clean_name:
+        return None
+    if not track_url:
+        slug = slug_for_name(clean_name)
+        if slug:
+            track_url = TRACK_URL_TEMPLATE.format(slug=slug)
     country = _guess_country(clean_name)
     return TrackEvent(
         name=clean_name,
@@ -742,10 +774,14 @@ def _parse_calendar(html: str) -> list[TrackEvent]:
             if not m:
                 continue
             date_raw = m.group(0)
-            # Name = text after the date match, trimmed
-            name_raw = text[m.end():].strip().split("\n")[0].strip()
+            # Name = text after the date, up to the next date (wrapper elements
+            # contain several events - don't swallow them all into one name)
+            rest = text[m.end():]
+            nxt = _DATE_RANGE_RE.search(rest)
+            name_raw = (rest[:nxt.start()] if nxt else rest).strip()
             if not name_raw:
-                name_raw = text[:m.start()].strip().split("\n")[-1].strip()
+                name_raw = text[:m.start()].strip()
+            name_raw = " ".join(name_raw.split()[:6])
             if not name_raw:
                 continue
             ev = _make_event(date_raw, name_raw, _extract_link(el))
@@ -753,40 +789,55 @@ def _parse_calendar(html: str) -> list[TrackEvent]:
                 events.append(ev)
 
     # ── Strategy 3: scan ALL text for date+name pairs ────────────────────────
+    # Least structured, so only accept names that match a known track.
     if not events:
-        for m in _DATE_RANGE_RE.finditer(soup.get_text(" ", strip=True)):
-            date_raw = m.group(0)
-            after = soup.get_text(" ", strip=True)[m.end():m.end() + 80].strip()
-            name_raw = after.split("\n")[0].split("|")[0].strip()
-            if len(name_raw) > 3:
-                ev = _make_event(date_raw, name_raw, None)
+        full_text = soup.get_text(" ", strip=True)
+        for m in _DATE_RANGE_RE.finditer(full_text):
+            after = full_text[m.end():m.end() + 80].strip()
+            name_raw = " ".join(after.split("|")[0].split()[:4])
+            if len(name_raw) > 3 and slug_for_name(name_raw):
+                ev = _make_event(m.group(0), name_raw, None)
                 if ev:
                     events.append(ev)
 
-    # Deduplicate by (date_start, name) and sort
-    seen: set[tuple] = set()
-    unique: list[TrackEvent] = []
+    # Deduplicate by date range. Nested elements yield the same event several
+    # times with ever longer names - keep the shortest (innermost) one.
+    best: dict[tuple, TrackEvent] = {}
     for ev in events:
-        key = (ev.date_start, ev.name)
-        if key not in seen:
-            seen.add(key)
-            unique.append(ev)
-    unique.sort(key=lambda e: e.date_start)
+        key = (ev.date_start, ev.date_end)
+        cur = best.get(key)
+        if cur is None or len(ev.name) < len(cur.name):
+            best[key] = ev
+    unique = sorted(best.values(), key=lambda e: e.date_start)
     return unique
 
 
+def merge_calendars(scraped: list[TrackEvent], fallback: list[TrackEvent]) -> list[TrackEvent]:
+    """Per season: scraped events win; seasons missing on the site come from fallback.
+
+    Within a season the site covers, fallback events for tracks the site
+    doesn't list are NOT added - the site is authoritative for that season
+    (a dropped or moved round must not reappear from stale hardcoded data).
+    """
+    scraped_seasons = {e.season for e in scraped}
+    merged = list(scraped) + [e for e in fallback if e.season not in scraped_seasons]
+    merged.sort(key=lambda e: e.date_start)
+    return merged
+
+
 def _calendar_fallback() -> list[TrackEvent]:
-    """Return hardcoded 2026 calendar as TrackEvent list."""
+    """Return all hardcoded season calendars as a TrackEvent list."""
     events: list[TrackEvent] = []
-    for entry in CALENDAR_FALLBACK_2026:
-        start = datetime.strptime(entry["start"], "%Y-%m-%d")
-        end = datetime.strptime(entry["end"], "%Y-%m-%d")
-        slug = entry["slug"]
-        events.append(TrackEvent(
-            name=entry["name"],
-            date_start=start,
-            date_end=end,
-            track_url=f"{BASE_URL}/strecke/{slug}/",
-            country=entry["country"],
-        ))
+    for entries in CALENDAR_FALLBACKS.values():
+        for entry in entries:
+            slug = entry["slug"]
+            events.append(TrackEvent(
+                name=entry["name"],
+                date_start=datetime.strptime(entry["start"], "%Y-%m-%d"),
+                date_end=datetime.strptime(entry["end"], "%Y-%m-%d"),
+                track_url=TRACK_URL_TEMPLATE.format(slug=slug),
+                country=entry["country"],
+                source="fallback",
+            ))
+    events.sort(key=lambda e: e.date_start)
     return events
