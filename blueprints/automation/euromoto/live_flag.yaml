@@ -1,0 +1,75 @@
+blueprint:
+  name: IDM – Rote Flagge / Session-Start live
+  description: >
+    Reagiert auf Live-Timing-Ereignisse: rote Flagge, Session-Start oder
+    Zieldurchfahrt. Optional Licht in Flaggenfarbe einschalten.
+  domain: automation
+  source_url: https://github.com/Jedrimos/ha-euromoto/blob/main/blueprints/automation/euromoto/live_flag.yaml
+  input:
+    notify_device:
+      name: Gerät
+      selector:
+        device:
+          filter:
+            integration: mobile_app
+    flags:
+      name: Flaggen
+      default: [red]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Rot
+              value: red
+            - label: Gelb
+              value: yellow
+            - label: Grün (Start/Restart)
+              value: green
+            - label: Zielflagge
+              value: finish
+    light:
+      name: Licht (optional)
+      default: []
+      selector:
+        target:
+          entity:
+            domain: light
+
+mode: queued
+
+variables:
+  flags: !input flags
+  light_target: !input light
+  colors:
+    red: [255, 0, 0]
+    yellow: [255, 200, 0]
+    green: [0, 255, 0]
+    finish: [255, 255, 255]
+
+trigger:
+  - platform: event
+    event_type: euromoto_live_flag
+
+condition:
+  - condition: template
+    value_template: "{{ trigger.event.data.flag in flags }}"
+
+action:
+  - domain: mobile_app
+    type: notify
+    device_id: !input notify_device
+    title: "🚩 IDM live: {{ trigger.event.data.flag | upper }}"
+    message: "{{ trigger.event.data['class'] }} – {{ trigger.event.data.session }} ({{ trigger.event.data.track }})"
+  # Only when a light was chosen – an empty target would switch on ALL lights
+  - if:
+      - condition: template
+        value_template: >
+          {{ (light_target.entity_id | default([])) | length > 0
+             or (light_target.area_id | default([])) | length > 0
+             or (light_target.device_id | default([])) | length > 0 }}
+    then:
+      - service: light.turn_on
+        target: !input light
+        data:
+          rgb_color: "{{ colors[trigger.event.data.flag] | default([255, 255, 255]) }}"
+        continue_on_error: true

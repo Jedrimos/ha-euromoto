@@ -39,6 +39,7 @@ _HA_STUBS = [
     "homeassistant.components.switch",
     "homeassistant.helpers",
     "homeassistant.helpers.aiohttp_client",
+    "homeassistant.helpers.issue_registry",
     "homeassistant.helpers.device_registry",
     "homeassistant.helpers.entity_registry",
     "homeassistant.helpers.entity_platform",
@@ -49,8 +50,14 @@ _HA_STUBS = [
     "homeassistant.helpers.restore_state",
     "homeassistant.data_entry_flow",
     "voluptuous",
-    "pdfplumber",
 ]
+
+# Use the real pdfplumber when installed (CI installs it) so the parsers are
+# tested against real result PDFs; stub it only as a last resort.
+try:
+    import pdfplumber  # noqa: F401
+except ImportError:  # pragma: no cover
+    _HA_STUBS.append("pdfplumber")
 
 for _name in _HA_STUBS:
     _stub_module(_name)

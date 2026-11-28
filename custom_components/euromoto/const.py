@@ -6,7 +6,8 @@ from typing import Any
 DOMAIN = "euromoto"
 CONF_CLASSES = "classes"
 CONF_FAVORITE_RIDERS = "favorite_rider_numbers"  # list of ints
-CONF_LIVE_TENANT_ID = "live_tenant_id"           # SignalR _tk param for live timing
+CONF_LIVE_TENANT_ID = "live_tenant_id"           # live timing channel (c1, c2, …)
+CONF_CALENDAR_ONLY_SELECTED = "calendar_only_selected"  # calendar: only sessions of chosen classes
 
 CLASS_SUPERBIKE = "Superbike"
 CLASS_SUPERSPORT = "Supersport"
@@ -53,15 +54,6 @@ RIDERS_CLASS_URLS: dict[str, str] = {
 RESULTS_BASE_URL = "https://results.bike-promotion.com"
 PDF_BASE_URL = "https://results.bike-promotion.com/Results/Championship%20scores"
 
-# MyLaps event IDs for each IDM round (from results.bike-promotion.com/?mylaps=type,event,eventid,X)
-# Used to fetch live session schedule from the results server.
-# Update these IDs each season by checking the results page.
-MYLAPS_EVENT_IDS: dict[str, int] = {
-    "sachsenring":  3496488,
-    "most":         3575802,
-    "nuerburgring": 3687531,
-    # Other 2026 IDs TBD – will be discovered automatically via the results index
-}
 # Confirmed for 2026 against results.bike-promotion.com's own file browser: a
 # single continuously-updated cumulative standings PDF per class lives directly
 # under "01 EURO MOTO". From 2027 the series is called IDM again, so the IDM
@@ -149,7 +141,7 @@ CALENDAR_FALLBACKS: dict[int, list[dict[str, str]]] = {
 
 TICKETS_URL = "https://tickets.euromoto.racing/"
 LIVESTREAM_URL = f"{BASE_URL}/live/"
-LIVETIMING_URL = "https://livetiming.raceresults.de/#/channel/c1"
+LIVETIMING_URL = "https://livetiming.raceresults.de/#/index"
 
 UPDATE_INTERVAL_NORMAL_HOURS = 6
 UPDATE_INTERVAL_RACE_MINUTES = 30
@@ -382,35 +374,6 @@ WMO_TO_HA_CONDITION: dict[int, str] = {
     96: "lightning-rainy",
     99: "lightning-rainy",
 }
-
-# Starting grid / qualifying PDF – tried in order until one succeeds.
-# Round folders were "NN IDM" up to 2025 and "NN EURO MOTO" in 2026; both
-# spellings are tried so the integration works across the rename.
-_ROUND_FOLDERS = [
-    ("{round:02d}%20IDM", "IDM"),
-    ("{round:02d}%20EURO%20MOTO", "EURO%20MOTO"),
-]
-GRID_PDF_URL_TEMPLATES = [
-    f"{{base}}/{{year}}/{folder}/{prefix}%20{doc}%20{prefix}_{{cls}}.pdf"
-    for folder, prefix in _ROUND_FOLDERS
-    for doc in ("Startaufstellung", "Zeittraining", "Superpole")
-] + [
-    f"{{base}}/{{year}}/{folder}/{doc}%20{prefix}_{{cls}}.pdf"
-    for folder, prefix in _ROUND_FOLDERS
-    for doc in ("Startaufstellung", "Zeittraining", "Superpole")
-]
-GRID_PDF_BASE_URL = "https://results.bike-promotion.com/Results"
-
-# Schedule / timetable PDFs – tried in order until one succeeds
-SCHEDULE_PDF_URL_TEMPLATES = [
-    f"{{base}}/{{year}}/{folder}/{name}.pdf"
-    for folder, prefix in _ROUND_FOLDERS
-    for name in (
-        f"{prefix}%20Zeitplan", "Zeitplan",
-        f"{prefix}%20Programm", "Programm",
-        f"{prefix}%20Timetable", "Timetable",
-    )
-]
 
 # ISO 3166-1 alpha-2 → flag emoji
 NATION_FLAGS: dict[str, str] = {

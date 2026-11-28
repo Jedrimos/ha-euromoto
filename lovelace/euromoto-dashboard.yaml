@@ -57,7 +57,8 @@ views:
         card:
           type: weather-forecast
           entity: weather.euromoto_track_weather
-          show_forecast: false
+          show_forecast: true
+          forecast_type: daily
 
       # Nächstes Event
       - type: markdown
@@ -140,6 +141,16 @@ views:
           *Kein weiteres Event dieses Wochenende*
           {% endif %}
 
+      # Offizieller Zeitplan (Bilder von der Streckenseite)
+      - type: markdown
+        content: |
+          {%- set imgs = state_attr('sensor.euromoto_weekend_schedule', 'timetable_images') or [] -%}
+          {% if imgs %}
+          ## 🗓️ Offizieller Zeitplan
+          {% for i in imgs %}<img src="{{ i }}" width="100%">
+          {% endfor %}
+          {% endif %}
+
       # Freitag
       - type: markdown
         content: |
@@ -204,6 +215,178 @@ views:
           {% else %}*Noch keine Standings verfügbar.*{% endif %}
 
   # ============================================================
+  # ERGEBNISSE (Rennen, Qualifying/Superpole – automatisch vom Ergebnis-Server)
+  # ============================================================
+  - title: Ergebnisse
+    icon: mdi:podium
+    path: euromoto-results
+    cards:
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "on"
+        card:
+          type: markdown
+          content: "🙈 **No-Spoiler-Modus aktiv** – Ergebnisse sind ausgeblendet."
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "off"
+          - condition: state
+            entity: sensor.euromoto_sbk_race1
+            state_not: unknown
+        card:
+          type: markdown
+          content: |
+            {%- set e = 'sensor.euromoto_sbk_race1' -%}
+            {%- set fl = state_attr(e, 'fastest_lap') -%}
+            ## 🏁 Superbike Race 1 – {{ state_attr(e, 'event') or '' }}
+            {% for r in state_attr(e, 'results') or [] -%}
+            {% if r.pos %}**{{ r.pos }}.**{% else %}*{{ r.status }}*{% endif %} {{ r.flag }} {{ r.name }} #{{ r.number }} · {{ r.bike }}{% if r.gap %} · +{{ r.gap }}{% endif %}{% if r.points %} · **{{ r.points }} P**{% endif %}
+            {% endfor %}
+            {% if fl %}⏱️ Schnellste Runde: **{{ fl.time }}** – {{ fl.name }} (#{{ fl.number }}){% endif %}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "off"
+          - condition: state
+            entity: sensor.euromoto_sbk_race2
+            state_not: unknown
+        card:
+          type: markdown
+          content: |
+            {%- set e = 'sensor.euromoto_sbk_race2' -%}
+            {%- set fl = state_attr(e, 'fastest_lap') -%}
+            ## 🏁 Superbike Race 2 – {{ state_attr(e, 'event') or '' }}
+            {% for r in state_attr(e, 'results') or [] -%}
+            {% if r.pos %}**{{ r.pos }}.**{% else %}*{{ r.status }}*{% endif %} {{ r.flag }} {{ r.name }} #{{ r.number }} · {{ r.bike }}{% if r.gap %} · +{{ r.gap }}{% endif %}{% if r.points %} · **{{ r.points }} P**{% endif %}
+            {% endfor %}
+            {% if fl %}⏱️ Schnellste Runde: **{{ fl.time }}** – {{ fl.name }} (#{{ fl.number }}){% endif %}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "off"
+          - condition: state
+            entity: sensor.euromoto_sbk_qualifying
+            state_not: unknown
+        card:
+          type: markdown
+          content: |
+            {%- set e = 'sensor.euromoto_sbk_qualifying' -%}
+            ## ⏱️ Superbike {{ state_attr(e, 'session') or 'Qualifying' }}
+            {% for r in (state_attr(e, 'results') or [])[:10] -%}
+            **{{ r.pos }}.** {{ r.flag }} {{ r.name }} #{{ r.number }} · {{ r.best_time }}{% if r.gap %} (+{{ r.diff or r.gap }}){% endif %}
+            {% endfor %}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "off"
+          - condition: state
+            entity: sensor.euromoto_ssp_race1
+            state_not: unknown
+        card:
+          type: markdown
+          content: |
+            {%- set e = 'sensor.euromoto_ssp_race1' -%}
+            {%- set fl = state_attr(e, 'fastest_lap') -%}
+            ## 🏁 Supersport Race 1 – {{ state_attr(e, 'event') or '' }}
+            {% for r in state_attr(e, 'results') or [] -%}
+            {% if r.pos %}**{{ r.pos }}.**{% else %}*{{ r.status }}*{% endif %} {{ r.flag }} {{ r.name }} #{{ r.number }} · {{ r.bike }}{% if r.gap %} · +{{ r.gap }}{% endif %}{% if r.points %} · **{{ r.points }} P**{% endif %}
+            {% endfor %}
+            {% if fl %}⏱️ Schnellste Runde: **{{ fl.time }}** – {{ fl.name }} (#{{ fl.number }}){% endif %}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "off"
+          - condition: state
+            entity: sensor.euromoto_ssp_race2
+            state_not: unknown
+        card:
+          type: markdown
+          content: |
+            {%- set e = 'sensor.euromoto_ssp_race2' -%}
+            {%- set fl = state_attr(e, 'fastest_lap') -%}
+            ## 🏁 Supersport Race 2 – {{ state_attr(e, 'event') or '' }}
+            {% for r in state_attr(e, 'results') or [] -%}
+            {% if r.pos %}**{{ r.pos }}.**{% else %}*{{ r.status }}*{% endif %} {{ r.flag }} {{ r.name }} #{{ r.number }} · {{ r.bike }}{% if r.gap %} · +{{ r.gap }}{% endif %}{% if r.points %} · **{{ r.points }} P**{% endif %}
+            {% endfor %}
+            {% if fl %}⏱️ Schnellste Runde: **{{ fl.time }}** – {{ fl.name }} (#{{ fl.number }}){% endif %}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "off"
+          - condition: state
+            entity: sensor.euromoto_ssp_qualifying
+            state_not: unknown
+        card:
+          type: markdown
+          content: |
+            {%- set e = 'sensor.euromoto_ssp_qualifying' -%}
+            ## ⏱️ Supersport {{ state_attr(e, 'session') or 'Qualifying' }}
+            {% for r in (state_attr(e, 'results') or [])[:10] -%}
+            **{{ r.pos }}.** {{ r.flag }} {{ r.name }} #{{ r.number }} · {{ r.best_time }}{% if r.gap %} (+{{ r.diff or r.gap }}){% endif %}
+            {% endfor %}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "off"
+          - condition: state
+            entity: sensor.euromoto_spb_race1
+            state_not: unknown
+        card:
+          type: markdown
+          content: |
+            {%- set e = 'sensor.euromoto_spb_race1' -%}
+            {%- set fl = state_attr(e, 'fastest_lap') -%}
+            ## 🏁 Sportbike Race 1 – {{ state_attr(e, 'event') or '' }}
+            {% for r in state_attr(e, 'results') or [] -%}
+            {% if r.pos %}**{{ r.pos }}.**{% else %}*{{ r.status }}*{% endif %} {{ r.flag }} {{ r.name }} #{{ r.number }} · {{ r.bike }}{% if r.gap %} · +{{ r.gap }}{% endif %}{% if r.points %} · **{{ r.points }} P**{% endif %}
+            {% endfor %}
+            {% if fl %}⏱️ Schnellste Runde: **{{ fl.time }}** – {{ fl.name }} (#{{ fl.number }}){% endif %}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "off"
+          - condition: state
+            entity: sensor.euromoto_spb_race2
+            state_not: unknown
+        card:
+          type: markdown
+          content: |
+            {%- set e = 'sensor.euromoto_spb_race2' -%}
+            {%- set fl = state_attr(e, 'fastest_lap') -%}
+            ## 🏁 Sportbike Race 2 – {{ state_attr(e, 'event') or '' }}
+            {% for r in state_attr(e, 'results') or [] -%}
+            {% if r.pos %}**{{ r.pos }}.**{% else %}*{{ r.status }}*{% endif %} {{ r.flag }} {{ r.name }} #{{ r.number }} · {{ r.bike }}{% if r.gap %} · +{{ r.gap }}{% endif %}{% if r.points %} · **{{ r.points }} P**{% endif %}
+            {% endfor %}
+            {% if fl %}⏱️ Schnellste Runde: **{{ fl.time }}** – {{ fl.name }} (#{{ fl.number }}){% endif %}
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: switch.euromoto_no_spoiler_modus
+            state: "off"
+          - condition: state
+            entity: sensor.euromoto_spb_qualifying
+            state_not: unknown
+        card:
+          type: markdown
+          content: |
+            {%- set e = 'sensor.euromoto_spb_qualifying' -%}
+            ## ⏱️ Sportbike {{ state_attr(e, 'session') or 'Qualifying' }}
+            {% for r in (state_attr(e, 'results') or [])[:10] -%}
+            **{{ r.pos }}.** {{ r.flag }} {{ r.name }} #{{ r.number }} · {{ r.best_time }}{% if r.gap %} (+{{ r.diff or r.gap }}){% endif %}
+            {% endfor %}
+
+  # ============================================================
   # FAHRER & BIKES
   # ============================================================
   - title: Fahrer
@@ -250,10 +433,10 @@ views:
           {%- set grid = state_attr('sensor.euromoto_sbk_grid', 'grid') or [] -%}
           ## 🏁 SBK Startaufstellung
           {% if grid %}
-          **Pole:** {{ grid[0].flag }} **{{ grid[0].name }}** (#{{ grid[0].number }}) · {{ grid[0].bike }} · `{{ grid[0].best_time }}`
+          **Pole:** {{ grid[0].flag }} **{{ grid[0].name }}** (#{{ grid[0].number }}) · {{ grid[0].bike }}{% if grid[0].team %} · {{ grid[0].team }}{% endif %}
 
           {% for r in grid -%}
-          **P{{ r.grid_pos }}** {{ r.flag }} {{ r.name }} — #{{ r.number }} · {{ r.bike }} · `{{ r.best_time }}`
+          **P{{ r.grid_pos }}** {{ r.flag }} {{ r.name }} — #{{ r.number }} · {{ r.bike }}
           {% endfor %}
           {% else %}
           *Startaufstellung wird nach der Qualifikation veröffentlicht.*
@@ -264,10 +447,10 @@ views:
           {%- set grid = state_attr('sensor.euromoto_ssp_grid', 'grid') or [] -%}
           ## 🏁 SSP Startaufstellung
           {% if grid %}
-          **Pole:** {{ grid[0].flag }} **{{ grid[0].name }}** (#{{ grid[0].number }}) · {{ grid[0].bike }} · `{{ grid[0].best_time }}`
+          **Pole:** {{ grid[0].flag }} **{{ grid[0].name }}** (#{{ grid[0].number }}) · {{ grid[0].bike }}{% if grid[0].team %} · {{ grid[0].team }}{% endif %}
 
           {% for r in grid -%}
-          **P{{ r.grid_pos }}** {{ r.flag }} {{ r.name }} — #{{ r.number }} · {{ r.bike }} · `{{ r.best_time }}`
+          **P{{ r.grid_pos }}** {{ r.flag }} {{ r.name }} — #{{ r.number }} · {{ r.bike }}
           {% endfor %}
           {% else %}
           *Noch keine Startaufstellung verfügbar.*

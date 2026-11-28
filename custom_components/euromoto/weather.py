@@ -1,7 +1,7 @@
 """Weather platform – current conditions at the next race track."""
 from __future__ import annotations
 
-from homeassistant.components.weather import WeatherEntity
+from homeassistant.components.weather import Forecast, WeatherEntity, WeatherEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfPressure, UnitOfSpeed, UnitOfTemperature
 from homeassistant.core import HomeAssistant
@@ -31,10 +31,26 @@ class TrackWeatherEntity(CoordinatorEntity[EuroMotoCoordinator], WeatherEntity):
     _attr_native_wind_speed_unit = UnitOfSpeed.KILOMETERS_PER_HOUR
     _attr_native_pressure_unit = UnitOfPressure.HPA
     _attr_device_info = _DEVICE_INFO
+    _attr_supported_features = (
+        WeatherEntityFeature.FORECAST_HOURLY | WeatherEntityFeature.FORECAST_DAILY
+    )
 
     def __init__(self, coordinator: EuroMotoCoordinator) -> None:
         super().__init__(coordinator)
         self.entity_id = "weather.euromoto_track_weather"
+
+    def _handle_coordinator_update(self) -> None:
+        super()._handle_coordinator_update()
+        # Push new forecasts to subscribed cards
+        self.hass.async_create_task(self.async_update_listeners(None))
+
+    async def async_forecast_hourly(self) -> list[Forecast] | None:
+        """Hourly forecast for the race weekend (once within 16 days)."""
+        return self._wx.get("forecast_hourly") or None
+
+    async def async_forecast_daily(self) -> list[Forecast] | None:
+        """Daily forecast for the race weekend days."""
+        return self._wx.get("forecast_daily") or None
 
     @property
     def _wx(self) -> dict:
@@ -82,4 +98,15 @@ class TrackWeatherEntity(CoordinatorEntity[EuroMotoCoordinator], WeatherEntity):
             "latitude": wx.get("latitude"),
             "longitude": wx.get("longitude"),
             "wmo_code": wx.get("wmo_code"),
+            # Rain chance per race day – handy for dashboards/automations
+            "race_weekend_forecast": [
+                {
+                    "date": d.get("datetime"),
+                    "condition": d.get("condition"),
+                    "temp_max": d.get("temperature"),
+                    "temp_min": d.get("templow"),
+                    "rain_probability": d.get("precipitation_probability"),
+                }
+                for d in wx.get("forecast_daily") or []
+            ],
         }

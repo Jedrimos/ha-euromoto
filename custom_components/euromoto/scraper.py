@@ -15,8 +15,6 @@ from .const import (
     CALENDAR_FALLBACKS,
     CALENDAR_URL_CANDIDATES,
     COUNTRY_HINTS,
-    MYLAPS_EVENT_IDS,
-    RESULTS_BASE_URL,
     RIDERS_CLASS_URLS,
     RIDERS_URL_CANDIDATES,
     SCRAPER_HEADERS,
@@ -168,6 +166,30 @@ def _parse_track_details(html: str) -> dict[str, Any]:
     return details
 
 
+def _parse_timetable_images(html: str) -> list[str]:
+    """Timetable images ("…Timetable…_Fr.jpg", "…_Sa.jpg", "…_So.jpg") on a track page.
+
+    euromoto.racing publishes the weekend schedule only as images under a
+    "Zeitplan:" heading. We can't read times from them, but we can show them.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    heading = soup.find(lambda t: t.name in ("h1", "h2", "h3", "h4", "strong", "p")
+                        and re.search(r"Zeitplan|Timetable", t.get_text(), re.I))
+    scope = heading.find_parent() if heading else soup
+    urls: list[str] = []
+    for img in scope.find_all("img"):
+        src = img.get("src") or ""
+        if not src:
+            continue
+        if heading is None and not re.search(r"timetable|zeitplan", src, re.I):
+            continue
+        # Prefer the full-size original over WordPress' "-819x1024" variants
+        full = re.sub(r"-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)$)", "", src, flags=re.I)
+        if full not in urls:
+            urls.append(full)
+    return urls
+
+
 def _detect_class(text: str) -> str | None:
     """Return IDM class name if the text contains a class keyword."""
     t = text.lower()
@@ -184,12 +206,76 @@ _RIDER_NUM_RE = re.compile(r"(?<!\d)(\d{1,3})(?!\d)")
 _BIKE_BRANDS = ("Yamaha", "Honda", "Kawasaki", "BMW", "Ducati", "Aprilia", "Suzuki", "Triumph", "KTM", "MV Agusta")
 
 
+def _parse_rider_cards(html: str) -> list[dict[str, Any]]:
+    """Parse the rider cards of euromoto.racing/klasse/<class>/ (verified 2026).
+
+    <div class="driverThumbs">
+      <ul class="country"><span class="flag-icon flag-icon-at"></span></ul>
+      <ul class="number"><li class="value"><span>#5</span></li></ul>
+      <div class="imgWrapper"><img src="…/05_Mohr_EURO-MOTO-SBK.jpg"/></div>
+      <span class="firstname">Jan</span><span class="lastname">Mohr</span>
+      <span class="age">[28]</span>
+      <div class="homeTown">… <span class="value">Hohenems</span></div>
+      <div class="team">… <span class="value">Team Masteroil-Alpha</span></div>
+      <div class="biketype">… <span class="value">BMW M 1000 RR</span></div>
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    riders: list[dict[str, Any]] = []
+    seen: set[int] = set()
+
+    def _val(card, cls: str) -> str:
+        el = card.find(class_=cls)
+        if not el:
+            return ""
+        v = el.find(class_="value")
+        return (v or el).get_text(" ", strip=True)
+
+    for card in soup.find_all(class_="driverThumbs"):
+        num_el = card.find(class_="number")
+        m = re.search(r"\d{1,3}", num_el.get_text(" ", strip=True)) if num_el else None
+        if not m:
+            continue
+        number = int(m.group(0))
+        if number in seen:
+            continue
+        first = card.find(class_="firstname")
+        last = card.find(class_="lastname")
+        name = " ".join(x.get_text(strip=True) for x in (first, last) if x)
+        if not name:
+            continue
+        seen.add(number)
+        entry: dict[str, Any] = {"number": number, "name": name}
+        age = card.find(class_="age")
+        if age:
+            am = re.search(r"\d{1,2}", age.get_text())
+            if am:
+                entry["age"] = int(am.group(0))
+        for key, cls in (("hometown", "homeTown"), ("team", "team"), ("bike", "biketype")):
+            v = _val(card, cls)
+            if v:
+                entry[key] = v
+        flag = card.find(class_=re.compile(r"^flag-icon-[a-z]{2}$"))
+        if flag:
+            code = next((c for c in flag.get("class", []) if c.startswith("flag-icon-")), "")
+            if code:
+                entry["nation"] = code.rsplit("-", 1)[-1].upper()
+        img = card.find("img")
+        if img and img.get("src"):
+            entry["photo"] = img["src"]
+        riders.append(entry)
+    return riders
+
+
 def _parse_rider_entries(html: str) -> list[dict[str, Any]]:
     """Extract rider list from euromoto.racing HTML.
 
     Returns a list of dicts with keys: number, name, class, bike (opt), team (opt), nation (opt).
     Uses multiple strategies; returns [] if nothing useful found.
     """
+    cards = _parse_rider_cards(html)
+    if cards:
+        return cards
+
     soup = BeautifulSoup(html, "html.parser")
     entries: list[dict[str, Any]] = []
     seen: set[int] = set()
@@ -289,78 +375,6 @@ def _parse_rider_entries(html: str) -> list[dict[str, Any]]:
     return entries
 
 
-def _parse_mylaps_sessions(html: str) -> list[dict[str, Any]]:
-    """Parse session rows from a MyLaps results page.
-
-    MyLaps pages typically show sessions as table rows or list items containing
-    a session name and optionally a date/time.  Returns [] if nothing found.
-    """
-    soup = BeautifulSoup(html, "html.parser")
-    sessions: list[dict[str, Any]] = []
-    seen: set[tuple] = set()
-
-    for el in soup.find_all(["tr", "li", "div", "a"]):
-        text = el.get_text(" ", strip=True)
-        if len(text) < 3 or len(text) > 200:
-            continue
-
-        # Detect session type
-        tl = text.lower()
-        session = ""
-        for kw, label in _SESSION_KEYWORDS.items():
-            if kw in tl:
-                session = label
-                break
-        if not session:
-            continue
-
-        # Detect class
-        cls = "Support"
-        for kw, label in _CLASS_KEYWORDS.items():
-            if kw in tl:
-                cls = label
-                break
-
-        # Extract times if present – skip entries with no time at all
-        times = _TIME_RE.findall(text)
-        if not times:
-            continue
-        time_start = f"{int(times[0][0]):02d}:{times[0][1]}"
-        time_end = f"{int(times[1][0]):02d}:{times[1][1]}" if len(times) >= 2 else ""
-
-        # Reject obviously inverted time ranges
-        if time_end and time_end <= time_start:
-            time_end = ""
-
-        # Detect day
-        day = "saturday"
-        for kw, d in _DAY_KEYWORDS.items():
-            if kw in tl:
-                day = d
-                break
-
-        key = (day, time_start, session, cls)
-        if key in seen:
-            continue
-        seen.add(key)
-
-        is_race = session.startswith("Race")
-        sessions.append({
-            "day": day,
-            "time_start": time_start,
-            "time_end": time_end,
-            "session": session,
-            "cls": cls,
-            "race": is_race,
-        })
-
-    if len(sessions) < 3:
-        return []
-    if len({s["day"] for s in sessions}) < 2:
-        return []
-    return sessions
-
-
 _SCHEDULE_PDF_KEYWORDS = ("zeitplan", "timetable", "programm", "schedule", "fahrplan")
 
 
@@ -429,7 +443,11 @@ class EuroMotoScraper:
         if not html:
             return {}
         try:
-            return _parse_track_details(html)
+            details = _parse_track_details(html)
+            images = _parse_timetable_images(html)
+            if images:
+                details["timetable_images"] = images
+            return details
         except Exception as exc:
             _LOGGER.warning("Error parsing track details for %s: %s", slug, exc)
             return {}
@@ -442,21 +460,9 @@ class EuroMotoScraper:
         download links that the track page may contain.
         """
         slug = event.slug
-
         candidates: list[str] = []
         if slug:
-            candidates += [
-                f"{BASE_URL}/veranstaltung/{slug}/",
-                f"{BASE_URL}/event/{slug}/",
-                f"{BASE_URL}/rennen/{slug}/",
-            ]
-        candidates.append(BASE_URL + "/")
-        if slug:
-            candidates += [
-                f"{BASE_URL}/strecke/{slug}/programm/",
-                f"{BASE_URL}/strecke/{slug}/zeitplan/",
-                f"{BASE_URL}/strecke/{slug}/",
-            ]
+            candidates.append(TRACK_URL_TEMPLATE.format(slug=slug))
         elif event.track_url:
             candidates.append(event.track_url)
 
@@ -479,59 +485,6 @@ class EuroMotoScraper:
                         return sessions
             except Exception as exc:
                 _LOGGER.debug("Schedule parse failed for %s at %s: %s", event.name, url, exc)
-        return []
-
-    async def fetch_schedule_mylaps(self, slug: str) -> list[dict[str, Any]]:
-        """Fetch session schedule from results.bike-promotion.com MyLaps system.
-
-        Tries the known event ID first, then probes the results index to discover
-        the event ID automatically.  Returns [] if nothing useful is found.
-        """
-        event_id = MYLAPS_EVENT_IDS.get(slug)
-        if not event_id:
-            event_id = await self._discover_mylaps_event_id(slug)
-        if not event_id:
-            return []
-        return await self._fetch_mylaps_sessions(event_id)
-
-    async def _discover_mylaps_event_id(self, slug: str) -> int | None:
-        """Try to find the MyLaps event ID for a track slug from the results index."""
-        index_url = f"{RESULTS_BASE_URL}/"
-        html = await self._get(index_url)
-        if not html:
-            return None
-        soup = BeautifulSoup(html, "html.parser")
-        slug_lower = slug.lower().replace("-", "").replace("_", "")
-        for a in soup.find_all("a", href=True):
-            href: str = a["href"]
-            text = a.get_text(strip=True).lower().replace(" ", "").replace("-", "")
-            if slug_lower in text or slug_lower in href.lower():
-                m = re.search(r"eventid[,=](\d+)", href)
-                if m:
-                    eid = int(m.group(1))
-                    MYLAPS_EVENT_IDS[slug] = eid  # cache for this session
-                    _LOGGER.debug("Discovered MyLaps event ID %d for %s", eid, slug)
-                    return eid
-        return None
-
-    async def _fetch_mylaps_sessions(self, event_id: int) -> list[dict[str, Any]]:
-        """Fetch sessions list for a MyLaps event ID and parse into schedule format."""
-        # Try sessions endpoint first, fall back to event page
-        for param in (
-            f"type,sessions,eventid,{event_id}",
-            f"type,event,eventid,{event_id}",
-        ):
-            url = f"{RESULTS_BASE_URL}/?mylaps={param}"
-            html = await self._get(url)
-            if not html:
-                continue
-            try:
-                sessions = _parse_mylaps_sessions(html)
-                if sessions:
-                    _LOGGER.debug("MyLaps: %d sessions for event %d", len(sessions), event_id)
-                    return sessions
-            except Exception as exc:
-                _LOGGER.debug("MyLaps parse failed for %s: %s", url, exc)
         return []
 
     async def _fetch_schedule_pdf(self, url: str) -> list[dict[str, Any]]:

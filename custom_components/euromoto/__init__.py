@@ -1,4 +1,4 @@
-"""EURO MOTO / IDM Home Assistant integration."""
+"""IDM (2026: Euro Moto) Home Assistant integration."""
 from __future__ import annotations
 
 import logging
@@ -6,7 +6,7 @@ import re
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN, CONF_CLASSES, CONF_FAVORITE_RIDERS, CONF_LIVE_TENANT_ID, CLASS_SUPERBIKE, CLASS_SUPERSPORT
@@ -38,6 +38,11 @@ _UID_TO_ENTITY_ID: dict[str, str] = {
     "euromoto_bs_race_weekend": "binary_sensor.euromoto_race_weekend",
     "euromoto_bs_session_active": "binary_sensor.euromoto_session_active",
     "euromoto_bs_race_active": "binary_sensor.euromoto_race_active",
+    **{
+        f"euromoto_{c}_{k}": f"sensor.euromoto_{c}_{k}"
+        for c in ("sbk", "ssp", "spb")
+        for k in ("race1", "race2", "qualifying", "last_session")
+    },
     **{f"euromoto_sbk_p{i}": f"sensor.euromoto_sbk_p{i}" for i in range(1, 11)},
     **{f"euromoto_ssp_p{i}": f"sensor.euromoto_ssp_p{i}" for i in range(1, 11)},
     **{f"euromoto_spb_p{i}": f"sensor.euromoto_spb_p{i}" for i in range(1, 11)},
@@ -87,6 +92,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if not hass.services.has_service(DOMAIN, "refresh"):
+        async def _refresh(call: ServiceCall) -> None:
+            for coord in hass.data.get(DOMAIN, {}).values():
+                await coord.async_request_refresh()
+
+        hass.services.async_register(DOMAIN, "refresh", _refresh)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await async_register_dashboard(hass)
     return True
@@ -97,6 +109,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         coordinator: EuroMotoCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
         await coordinator.async_shutdown()
+        if not hass.data[DOMAIN]:
+            hass.services.async_remove(DOMAIN, "refresh")
     return unload_ok
 
 

@@ -11,6 +11,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    CONF_CALENDAR_ONLY_SELECTED,
+    CONF_CLASSES,
     DOMAIN,
     LIVETIMING_URL,
     LIVESTREAM_URL,
@@ -40,7 +42,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: EuroMotoCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([EuroMotoCalendar(coordinator)])
+    only_classes: list[str] | None = None
+    if entry.options.get(CONF_CALENDAR_ONLY_SELECTED):
+        only_classes = entry.options.get(CONF_CLASSES, entry.data.get(CONF_CLASSES, []))
+    async_add_entities([EuroMotoCalendar(coordinator, only_classes)])
 
 
 def _to_calendar_event(event: TrackEvent, round_num: int) -> CalendarEvent:
@@ -134,8 +139,11 @@ class EuroMotoCalendar(CoordinatorEntity[EuroMotoCoordinator], CalendarEntity):
     _attr_icon = "mdi:calendar-star"
     _attr_device_info = _DEVICE_INFO
 
-    def __init__(self, coordinator: EuroMotoCoordinator) -> None:
+    def __init__(
+        self, coordinator: EuroMotoCoordinator, only_classes: list[str] | None = None
+    ) -> None:
         super().__init__(coordinator)
+        self._only_classes = set(only_classes) if only_classes else None
         self._attr_unique_id = "euromoto_race_calendar"
         self.entity_id = "calendar.euromoto_race_calendar"
 
@@ -186,6 +194,8 @@ class EuroMotoCalendar(CoordinatorEntity[EuroMotoCoordinator], CalendarEntity):
                 continue
             provisional = data.schedule_source == "fallback"
             for session in data.schedule:
+                if self._only_classes and session.get("cls") not in self._only_classes:
+                    continue
                 cal_ev = _session_to_calendar_event(ev, session, round_num, provisional)
                 if cal_ev is None:
                     continue

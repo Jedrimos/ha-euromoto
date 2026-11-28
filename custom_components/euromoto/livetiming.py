@@ -1,90 +1,70 @@
-"""ASP.NET SignalR live-timing client for livetiming.bike-promotion.com.
+"""Live timing client for livetiming.raceresults.de (Bike Promotion / Orbits).
 
-Protocol: SignalR 1.5 over WebSocket.
-  1. GET /lt/negotiate → ConnectionToken
-  2. ws:// /lt/connect?transport=webSockets&connectionToken=…
-  3. GET /lt/start  (fire-and-forget, completes handshake)
+Protocol, taken from the official web client (assets/js/stable.js):
 
-Messages are JSON frames: {"M": [["<method>", <arg>], ...]}
-Compressed frames use the "_" method with LZString.decompressFromUTF16 payload.
+* Channel list: ``wss://livetiming.raceresults.de:8000``
+  send ``get_channels$$$$$<client_id>`` →
+  ``{"command": "channels", "data": {"c1": {"eventname", "runname",
+  "groupname", "trackname", "tracklength", "flag"}, …}}``
+* Channel ``cN``: ``wss://livetiming.raceresults.de:<8000 + N*5>``
+  send ``register_client$$$$$cN$$$$$<client_id>$$$$$<code>`` →
+  repeated ``{"command": "result", "data": {"Details": {…},
+  "Results": [{…}], "Announcements": [{"time", "text"}], …}}``
+  or ``{"command": "error", "data": "<message>"}``.
 
-Reverse-engineered from devsimsek/nrdash and the getraceresults.com platform.
+``Details.flag`` is one of green / warmup / yellow / red / finish / stop.
+
+The earlier implementation assumed an ASP.NET SignalR hub – that endpoint
+never existed, which is why live data never arrived.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-import time
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
-from urllib.parse import quote
 
 import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
 _HOST = "livetiming.raceresults.de"
-_PROTO = "1.5"
-_GROUP = "w"         # live timing group
-_GROUP_TICKER = "t"  # ticker / incident feed
-
-# Some SignalR servers enforce an Origin check – send browser-like headers.
-_NEGOTIATE_HEADERS = {
+_INDEX_PORT = 8000
+_CLIENT_ID = "1000"  # what the official page sends
+_SEP = "$$$$$"
+_SERIES_RE = re.compile(r"\b(IDM|EURO\s*MOTO)\b", re.I)
+_HEADERS = {
     "Origin": f"https://{_HOST}",
-    "Referer": f"https://{_HOST}/",
     "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     ),
 }
+_KNOWN_FLAGS = {"green", "warmup", "yellow", "red", "finish", "stop"}
 
-# Candidate (base, hub_path) pairs tried in order during negotiate.
-# Paths are ordered by likelihood based on known raceresults.de architecture.
-_NEGOTIATE_CANDIDATES = [
-    (f"https://{_HOST}", "/lt"),
-    (f"https://{_HOST}", "/signalr"),
-    (f"https://{_HOST}", "/hubs"),
-    (f"https://{_HOST}", "/hub"),
-    (f"https://{_HOST}", "/timing"),
-    (f"https://{_HOST}", "/race"),
-    (f"https://{_HOST}", "/api"),
-    (f"https://{_HOST}", "/live"),
-    (f"https://{_HOST}", "/channel"),
-    (f"https://{_HOST}", "/realtime"),
-    (f"https://{_HOST}", "/push"),
-    (f"https://{_HOST}", "/ws"),
-    (f"https://{_HOST}", "/socket"),
-    # Channel-prefixed paths (tenant ID embedded in URL)
-    (f"https://{_HOST}", "/c1"),
-    (f"https://{_HOST}", "/lt/c1"),
-    (f"https://{_HOST}", "/channel/c1"),
-    (f"https://{_HOST}", ""),
-    (f"http://{_HOST}", "/lt"),
-    (f"http://{_HOST}", "/signalr"),
-    (f"http://{_HOST}", "/hubs"),
-    (f"http://{_HOST}", ""),
-]
 
-_FLAG_MAP = {
-    -1: "green", 0: "green",
-    1: "warmup",
-    2: "red",
-    3: "yellow", 4: "safety_car", 7: "vsc",
-    5: "chequered",
-    6: "green",
-}
-
-_MARKER_MAP = {4: "pit", 5: "pit", 6: "out", 7: "out"}
+def channel_port(channel: str) -> int:
+    m = re.search(r"\d+", channel or "")
+    return _INDEX_PORT + (int(m.group(0)) * 5 if m else 5)
 
 
 @dataclass
 class LiveSession:
-    name: str = ""
+    name: str = ""          # run name, e.g. "Race 1"
+    group: str = ""         # class, e.g. "EURO MOTO SUPERBIKE"
+    event: str = ""
+    track: str = ""
     flag: str = "unknown"
-    elapsed_us: int = 0
-    time_limit_us: int = 0
+    time_of_day: str = ""
+    race_time: str = ""
+    time_to_go: str = ""
+    laps: str = ""
+    laps_to_go: str = ""
+    best_lap: str = ""
+    best_lap_by: str = ""
+    elapsed_us: int = 0     # kept for backwards compatibility
 
 
 @dataclass
@@ -93,10 +73,15 @@ class LiveRow:
     number: str = ""
     name: str = ""
     cls: str = ""
+    team: str = ""
+    nation: str = ""
+    laps: str = ""
     gap: str = ""
-    last_lap_us: int = 0
-    best_lap_us: int = 0
-    status: str = "racing"  # racing / pit / out
+    diff: str = ""
+    last_lap: str = ""
+    best_lap: str = ""
+    sectors: list[str] = field(default_factory=list)
+    status: str = "racing"  # racing / pit / out / finished
 
 
 @dataclass
@@ -105,7 +90,7 @@ class LiveIncident:
     rider: str = ""
     number: str = ""
     text: str = ""
-    kind: str = ""  # "crash", "penalty", "info", "sc", "flag"
+    kind: str = ""  # crash, penalty, flag, sc, info
 
 
 @dataclass
@@ -114,34 +99,141 @@ class LiveTimingState:
     rows: list[LiveRow] = field(default_factory=list)
     incidents: list[LiveIncident] = field(default_factory=list)
     connected: bool = False
-    columns: list[str] = field(default_factory=list)
+    channel: str = ""
+    channels: dict[str, dict[str, Any]] = field(default_factory=dict)
+    error: str = ""
 
 
-def us_to_laptime(us: int) -> str:
-    """Convert microseconds to M:SS.mmm string."""
-    if us <= 0:
+def us_to_laptime(value: int | str | None) -> str:
+    """Microseconds → 'M:SS.mmm'. Strings (already formatted) pass through."""
+    if isinstance(value, str):
+        return value
+    if not value or value <= 0:
         return ""
-    total_ms = us / 1000
+    total_ms = value / 1000
     minutes = int(total_ms // 60_000)
     seconds = (total_ms % 60_000) / 1000
     return f"{minutes}:{seconds:06.3f}" if minutes else f"{seconds:.3f}"
 
 
+def _s(v: Any) -> str:
+    return "" if v is None else str(v).strip()
+
+
+def _classify_incident(text: str) -> str:
+    t = text.lower()
+    if "crash" in t or "sturz" in t or "fall" in t:
+        return "crash"
+    if "penalty" in t or "strafe" in t or "long lap" in t or "ride through" in t or "investigation" in t or "stewards" in t:
+        return "penalty"
+    if "safety car" in t:
+        return "sc"
+    if "red flag" in t or "rote flagge" in t or "flag" in t:
+        return "flag"
+    return "info"
+
+
+def parse_result_message(data: dict[str, Any], state: LiveTimingState) -> None:
+    """Apply a ``result`` payload to the state (pure, testable)."""
+    details = data.get("Details") or {}
+    s = state.session
+    flag = _s(details.get("flag")).lower()
+    s.flag = flag if flag in _KNOWN_FLAGS else (flag or "unknown")
+    s.name = _s(details.get("runname"))
+    s.group = _s(details.get("groupname"))
+    s.event = _s(details.get("eventname"))
+    s.track = _s(details.get("trackname"))
+    s.time_of_day = _s(details.get("timeofday"))
+    s.race_time = _s(details.get("racetime"))
+    s.time_to_go = _s(details.get("timetogo"))
+    s.laps = _s(details.get("laps"))
+    s.laps_to_go = _s(details.get("lapstogo"))
+    s.best_lap = _s(details.get("bestlaptime") or details.get("bestlap"))
+    s.best_lap_by = _s(details.get("bestlapby"))
+
+    rows: list[LiveRow] = []
+    for r in data.get("Results") or []:
+        name = _s(r.get("fullname") or r.get("name"))
+        if not name:
+            name = " ".join(x for x in (_s(r.get("firstname")), _s(r.get("lastname"))) if x)
+        pos_raw = _s(r.get("position"))
+        try:
+            pos = int(pos_raw)
+        except ValueError:
+            pos = 0
+        sectors = [
+            _s(r.get(f"section{i}")) for i in range(10) if _s(r.get(f"section{i}"))
+        ]
+        marker = _s(r.get("marker")).lower()
+        status = "racing"
+        if "pit" in marker or marker in ("in", "p"):
+            status = "pit"
+        elif pos == 0 and pos_raw.upper() in ("DNF", "DNS", "DQ", "DSQ", "NC"):
+            status = "out"
+        elif s.flag == "finish":
+            status = "finished"
+        rows.append(LiveRow(
+            position=pos,
+            number=_s(r.get("no") or r.get("regnumber")),
+            name=name,
+            cls=_s(r.get("class")),
+            team=_s(r.get("team")),
+            nation=_s(r.get("nationality") or r.get("nation")),
+            laps=_s(r.get("laps")),
+            gap=_s(r.get("gap")),
+            diff=_s(r.get("difference")),
+            last_lap=_s(r.get("lasttime")),
+            best_lap=_s(r.get("besttime")),
+            sectors=sectors,
+            status=status,
+        ))
+    rows.sort(key=lambda x: (x.position == 0, x.position))
+    state.rows = rows
+
+    incidents: list[LiveIncident] = []
+    for a in reversed(data.get("Announcements") or []):  # newest first
+        text = _s(a.get("text") if isinstance(a, dict) else a)
+        if not text:
+            continue
+        m = re.search(r"#\s*(\d{1,3})", text)
+        number = m.group(1) if m else ""
+        rider = next((r.name for r in rows if number and r.number == number), "")
+        incidents.append(LiveIncident(
+            timestamp=_s(a.get("time")) if isinstance(a, dict) else "",
+            rider=rider,
+            number=number,
+            text=text,
+            kind=_classify_incident(text),
+        ))
+    state.incidents = incidents[:30]
+
+
+def pick_channel(channels: dict[str, dict[str, Any]], fallback: str) -> str:
+    """Prefer a channel running our championship; running sessions first."""
+    def score(item: tuple[str, dict[str, Any]]) -> tuple[int, int]:
+        _, ch = item
+        text = " ".join(_s(ch.get(k)) for k in ("eventname", "event_name", "groupname", "runname"))
+        ours = 1 if _SERIES_RE.search(text) else 0
+        running = 1 if _s(ch.get("flag")).lower() not in ("stop", "") else 0
+        return ours, running
+
+    ours = [(k, v) for k, v in channels.items() if isinstance(v, dict)]
+    if ours:
+        best_key, best = max(ours, key=score)
+        if score((best_key, best))[0]:
+            return best_key
+    return fallback
+
+
 class EuroMotoLiveTiming:
-    """Manages the SignalR WebSocket connection for live timing data."""
+    """Keeps a WebSocket open to the live timing channel during race weekends."""
 
     def __init__(self, session: aiohttp.ClientSession, tenant_id: str = "c1") -> None:
         self._session = session
-        self._tenant_id = tenant_id
-        self._state = LiveTimingState()
-        self._columns: list[str] = []
-        self._raw_rows: dict[int, dict[int, Any]] = {}
+        self._fallback_channel = tenant_id or "c1"
+        self._state = LiveTimingState(channel=self._fallback_channel)
         self._task: asyncio.Task | None = None
-        self._ticker_task: asyncio.Task | None = None
         self._callbacks: list[Callable[[LiveTimingState], None]] = []
-        self._background_tasks: set[asyncio.Task] = set()
-        self._hub_path_cached = False
-        self._cached_hub_path: str | None = None
 
     @property
     def state(self) -> LiveTimingState:
@@ -154,395 +246,87 @@ class EuroMotoLiveTiming:
         for cb in self._callbacks:
             try:
                 cb(self._state)
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Live timing callback failed")
 
     async def async_start(self) -> None:
-        if not (self._task and not self._task.done()):
-            self._task = asyncio.create_task(self._run(_GROUP))
-        if not (self._ticker_task and not self._ticker_task.done()):
-            self._ticker_task = asyncio.create_task(self._run(_GROUP_TICKER))
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._run(), name="euromoto_live_timing")
 
     async def async_stop(self) -> None:
-        for task in (self._task, self._ticker_task):
-            if task:
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-        self._task = None
-        self._ticker_task = None
-        self._state.connected = False
-        self._notify()
-
-    async def _run(self, group: str) -> None:
-        backoff = 15
-        attempts = 0
-        while True:
+        if self._task:
+            self._task.cancel()
             try:
-                await self._connect_once(group)
-                backoff = 15
-                attempts = 0
+                await self._task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+            self._task = None
+        if self._state.connected:
+            self._state.connected = False
+            self._notify()
+
+    async def _discover_channel(self) -> str:
+        url = f"wss://{_HOST}:{_INDEX_PORT}"
+        try:
+            async with self._session.ws_connect(url, headers=_HEADERS, timeout=15, heartbeat=30) as ws:
+                await ws.send_str(f"get_channels{_SEP}{_CLIENT_ID}")
+                async with asyncio.timeout(15):
+                    async for msg in ws:
+                        if msg.type != aiohttp.WSMsgType.TEXT:
+                            continue
+                        obj = json.loads(msg.data)
+                        if obj.get("command") == "channels" and isinstance(obj.get("data"), dict):
+                            self._state.channels = obj["data"]
+                            return pick_channel(obj["data"], self._fallback_channel)
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.debug("Live timing channel discovery failed: %s", exc)
+        return self._fallback_channel
+
+    async def _run(self) -> None:
+        backoff = 5
+        while True:
+            channel = await self._discover_channel()
+            self._state.channel = channel
+            try:
+                await self._listen(channel)
+                backoff = 5
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
-                attempts += 1
-                # INFO is not shown in the HA warning panel; reserve WARNING for
-                # genuinely unexpected errors, not expected 404s when no session runs.
-                lvl = _LOGGER.info if attempts == 1 else _LOGGER.debug
-                lvl(
-                    "EuroMoto live timing [%s]: connection failed (attempt %d): %s – retry in %ds",
-                    group, attempts, exc, backoff,
-                )
-            if group == _GROUP:
+            except Exception as exc:  # noqa: BLE001
+                self._state.error = f"{type(exc).__name__}: {exc}"
+                _LOGGER.debug("Live timing [%s] disconnected: %s – retry in %ss", channel, exc, backoff)
+            if self._state.connected:
                 self._state.connected = False
+                self._notify()
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 300)
 
-    async def _discover_hub_path(self) -> str | None:
-        """Fetch the page source and extract the SignalR hub path from the JS bundle.
-
-        Cached after the first attempt (success or failure) so repeated reconnects
-        (this runs once per group per reconnect cycle) don't re-fetch the homepage
-        and up to 8 JS bundles on every retry.
-        """
-        if self._hub_path_cached:
-            return self._cached_hub_path
-
-        result = await self._discover_hub_path_uncached()
-        self._cached_hub_path = result
-        self._hub_path_cached = True
-        return result
-
-    async def _discover_hub_path_uncached(self) -> str | None:
-        import re
-
-        try:
-            async with self._session.get(
-                f"https://{_HOST}/",
-                headers=_NEGOTIATE_HEADERS,
-                timeout=aiohttp.ClientTimeout(total=15),
-            ) as resp:
-                if resp.status != 200:
-                    return None
-                html = await resp.text()
-        except Exception:
-            return None
-
-        script_urls = re.findall(
-            r'<script[^>]+src=["\']([^"\']+\.js(?:\?[^"\']*)?)["\']', html
-        )
-        for src in script_urls[:8]:
-            url = src if src.startswith("http") else f"https://{_HOST}{src}"
-            try:
-                async with self._session.get(
-                    url,
-                    headers=_NEGOTIATE_HEADERS,
-                    timeout=aiohttp.ClientTimeout(total=30),
-                ) as resp:
-                    if resp.status != 200:
-                        continue
-                    js = await resp.text()
-            except Exception:
-                continue
-
-            # Look for hub path strings adjacent to "negotiate"
-            for m in re.finditer(r'["\']([/][\w/-]{1,40})["\']', js):
-                candidate = m.group(1)
-                if any(
-                    s in candidate
-                    for s in ("/lt", "/signalr", "/hub", "/timing", "/race", "/live", "/push", "/ws")
-                ):
-                    _LOGGER.debug(
-                        "EuroMoto: auto-discovered hub path candidate: %s", candidate
-                    )
-                    return candidate.rstrip("/")
-
-        return None
-
-    async def _connect_once(self, group: str = _GROUP) -> None:
-        ts = int(time.time() * 1000)
-        params = {
-            "clientProtocol": _PROTO,
-            "_tk": self._tenant_id,
-            "_gr": group,
-            "_": ts,
-        }
-        # Probe candidate (base, hub_path) pairs until negotiate succeeds
-        base = ""
-        hub_path = ""
-        data: dict = {}
-        last_exc: Exception = RuntimeError("No negotiate candidate succeeded")
-
-        # Build candidates: hardcoded list first, then auto-discovered path
-        candidates = list(_NEGOTIATE_CANDIDATES)
-        discovered = await self._discover_hub_path()
-        if discovered:
-            _LOGGER.debug("EuroMoto: prepending auto-discovered path %s", discovered)
-            candidates.insert(0, (f"https://{_HOST}", discovered))
-
-        for candidate_base, candidate_hub in candidates:
-            url = f"{candidate_base}{candidate_hub}/negotiate"
-            try:
-                async with self._session.get(
-                    url,
-                    params=params,
-                    headers=_NEGOTIATE_HEADERS,
-                    timeout=aiohttp.ClientTimeout(total=10),
-                ) as resp:
-                    resp.raise_for_status()
-                    data = await resp.json(content_type=None)
-                base = candidate_base
-                hub_path = candidate_hub
-                _LOGGER.debug("Negotiate succeeded at %s (group=%s)", url, group)
-                break
-            except Exception as exc:
-                _LOGGER.debug("Negotiate failed at %s: %s", url, exc)
-                last_exc = exc
-        else:
-            raise last_exc
-
-        token: str = data.get("ConnectionToken", "")
-        if not token:
-            raise RuntimeError(f"No ConnectionToken in negotiate response: {data}")
-
-        scheme = "wss" if base.startswith("https") else "ws"
-        host = base.split("://", 1)[1]
-        ws_url = (
-            f"{scheme}://{host}{hub_path}/connect"
-            f"?transport=webSockets"
-            f"&clientProtocol={_PROTO}"
-            f"&_tk={quote(self._tenant_id, safe='')}"
-            f"&_gr={group}"
-            f"&connectionToken={quote(token, safe='')}"
-            f"&tid=0"
-        )
-        _LOGGER.debug("EuroMoto live timing [%s]: connecting to %s", group, ws_url)
-        async with self._session.ws_connect(
-            ws_url,
-            timeout=aiohttp.ClientTimeout(total=None),
-            # heartbeat omitted: aiohttp's internal heartbeat task raises
-            # ClientConnectionResetError on close → "Task exception was never retrieved"
-        ) as ws:
-            # Step 3: start handshake (fire-and-forget, exceptions silenced)
-            async def _do_start() -> None:
-                try:
-                    async with self._session.get(
-                        f"{base}{hub_path}/start",
-                        params={**params, "transport": "webSockets", "connectionToken": token},
-                        headers=_NEGOTIATE_HEADERS,
-                        timeout=aiohttp.ClientTimeout(total=5),
-                    ):
-                        pass
-                except Exception:
-                    pass
-
-            start_task = asyncio.create_task(_do_start())
-            self._background_tasks.add(start_task)
-            start_task.add_done_callback(self._background_tasks.discard)
-            if group == _GROUP:
-                self._state.connected = True
-                self._notify()
-            _LOGGER.info(
-                "EuroMoto live timing [%s]: connected (tenant=%s, base=%s)",
-                group, self._tenant_id, base,
-            )
-
+    async def _listen(self, channel: str) -> None:
+        url = f"wss://{_HOST}:{channel_port(channel)}"
+        _LOGGER.debug("Live timing: connecting to %s (%s)", url, channel)
+        async with self._session.ws_connect(url, headers=_HEADERS, timeout=20, heartbeat=30) as ws:
+            await ws.send_str(f"register_client{_SEP}{channel}{_SEP}{_CLIENT_ID}{_SEP}")
+            self._state.connected = True
+            self._state.error = ""
+            self._notify()
+            # Re-check the channel list every 5 min: another channel may go live
+            loop = asyncio.get_running_loop()
+            recheck_at = loop.time() + 300
             async for msg in ws:
                 if msg.type == aiohttp.WSMsgType.TEXT:
                     try:
-                        self._handle_frame(json.loads(msg.data))
-                    except Exception as exc:
-                        _LOGGER.debug("Frame parse error [%s]: %s", group, exc)
+                        obj = json.loads(msg.data)
+                    except ValueError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    if obj.get("command") == "error":
+                        self._state.error = _s(obj.get("data"))
+                        raise RuntimeError(self._state.error or "live timing error")
+                    if obj.get("command") == "result" and isinstance(obj.get("data"), dict):
+                        parse_result_message(obj["data"], self._state)
+                        self._notify()
                 elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                     break
-
-        if group == _GROUP:
-            self._state.connected = False
-            self._notify()
-        _LOGGER.debug("EuroMoto live timing [%s]: WebSocket closed", group)
-
-    # ── Frame handling ────────────────────────────────────────────────────────
-
-    def _handle_frame(self, frame: dict) -> None:
-        for item in frame.get("M", []):
-            if isinstance(item, (list, tuple)) and len(item) >= 2:
-                self._dispatch(str(item[0]), item[1])
-
-    def _dispatch(self, method: str, arg: Any) -> None:
-        if method == "_":
-            self._handle_compressed(arg)
-        elif method == "r_l":
-            self._handle_layout(arg)
-        elif method == "r_i":
-            self._handle_init(arg)
-        elif method == "r_c":
-            self._handle_changes(arg)
-        elif method in ("h_h", "h_i"):
-            self._handle_heat(arg)
-        elif method == "t_i":
-            self._handle_ticker(arg, replace=True)
-        elif method in ("t_m", "ticker"):
-            self._handle_ticker(arg)
-
-    def _handle_compressed(self, payload: str) -> None:
-        try:
-            import lzstring  # optional dependency
-            if "::" in payload:
-                payload = payload[:payload.rfind("::")]
-            batch = json.loads(lzstring.LZString().decompressFromUTF16(payload))
-            for pair in batch:
-                if len(pair) >= 2:
-                    self._dispatch(str(pair[0]), pair[1])
-        except ImportError:
-            _LOGGER.debug("lz-string not installed – compressed live-timing frames skipped")
-        except Exception as exc:
-            _LOGGER.debug("LZString decode failed: %s", exc)
-
-    def _handle_layout(self, arg: dict) -> None:
-        cols = []
-        for h in arg.get("h", []):
-            name = h.get("n", "")
-            if "p" in h:
-                name = f"{name}_{h['p']}"
-            cols.append(name.lower().replace(" ", "_"))
-        self._columns = cols
-        self._state.columns = cols[:]
-
-    def _handle_init(self, arg: dict) -> None:
-        if "l" in arg:
-            self._handle_layout(arg["l"])
-        self._raw_rows.clear()
-        for change in arg.get("r", []):
-            self._safe_apply_change(change)
-        self._rebuild_rows()
-
-    def _handle_changes(self, changes: list) -> None:
-        for change in changes:
-            self._safe_apply_change(change)
-        self._rebuild_rows()
-
-    def _safe_apply_change(self, change: list) -> None:
-        """Apply one row/col update; a single malformed entry must not drop the whole batch."""
-        try:
-            self._apply_change(change)
-        except (ValueError, TypeError, IndexError) as exc:
-            _LOGGER.debug("Skipping malformed row change %r: %s", change, exc)
-
-    def _apply_change(self, change: list) -> None:
-        if len(change) < 3:
-            return
-        row_idx, col_idx, value = int(change[0]), int(change[1]), change[2]
-        self._raw_rows.setdefault(row_idx, {})[col_idx] = value
-
-    def _rebuild_rows(self) -> None:
-        if not self._columns:
-            return
-
-        def _get(row: dict, *names: str) -> Any:
-            for n in names:
-                if n in self._columns:
-                    v = row.get(self._columns.index(n))
-                    if v is not None:
-                        return v
-            return None
-
-        rows: list[LiveRow] = []
-        for idx in sorted(self._raw_rows):
-            raw = self._raw_rows[idx]
-            marker = _get(raw, "marker")
-            try:
-                status = _MARKER_MAP.get(int(marker), "racing") if marker is not None else "racing"
-            except (ValueError, TypeError):
-                status = "racing"
-            try:
-                pos = int(_get(raw, "position") or (idx + 1))
-                last_us = int(_get(raw, "lastroundtime", "last_round_time") or 0)
-                best_us = int(_get(raw, "fastestroundtime", "fastest_round_time") or 0)
-            except (ValueError, TypeError):
-                pos, last_us, best_us = idx + 1, 0, 0
-            rows.append(LiveRow(
-                position=pos,
-                number=str(_get(raw, "startnumber") or ""),
-                name=str(_get(raw, "currentdriver", "team_name") or ""),
-                cls=str(_get(raw, "class") or ""),
-                gap=str(_get(raw, "hole", "gap") or ""),
-                last_lap_us=last_us,
-                best_lap_us=best_us,
-                status=status,
-            ))
-
-        rows.sort(key=lambda r: r.position)
-        self._state.rows = rows
-        self._notify()
-
-    def _handle_ticker(self, arg: Any, replace: bool = False) -> None:
-        """Handle ticker/incident messages from the t channel.
-
-        `replace=True` (init frame "t_i") resets the incident list first – otherwise
-        every reconnect during a race weekend would re-prepend the same history,
-        duplicating entries in LiveIncidentsSensor.
-        """
-        import datetime as _dt
-
-        if replace:
-            self._state.incidents = []
-
-        if isinstance(arg, dict):
-            items = arg.get("m", arg.get("items", [arg]))
-        elif isinstance(arg, list):
-            items = arg
-        else:
-            items = [{"text": str(arg)}]
-
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            text = str(item.get("t", item.get("text", item.get("m", "")))).strip()
-            if not text:
-                continue
-            number = str(item.get("n", item.get("number", item.get("nr", ""))))
-            rider = str(item.get("d", item.get("driver", item.get("name", ""))))
-            ts = str(item.get("ts", item.get("time", _dt.datetime.now().strftime("%H:%M:%S"))))
-
-            # Classify incident type from keywords in text
-            tl = text.lower()
-            if any(w in tl for w in ("crash", "sturz", "fall", "retired", "dnf", "ausfall")):
-                kind = "crash"
-            elif any(w in tl for w in ("safety car", "sc", "safetyCar")):
-                kind = "sc"
-            elif any(w in tl for w in ("penalty", "strafe", "drive through", "long lap")):
-                kind = "penalty"
-            elif any(w in tl for w in ("red flag", "rote flagge", "abbruch")):
-                kind = "flag"
-            else:
-                kind = "info"
-
-            incident = LiveIncident(
-                timestamp=ts, rider=rider, number=number, text=text, kind=kind
-            )
-            # Keep only the last 20 incidents
-            self._state.incidents = ([incident] + self._state.incidents)[:20]
-
-        if items:
-            self._notify()
-
-    def _handle_heat(self, arg: dict) -> None:
-        f = arg.get("f")
-        try:
-            flag_key = int(f) if f is not None else -1
-        except (ValueError, TypeError):
-            flag_key = -1
-        try:
-            elapsed = int(arg.get("e", 0))
-            time_limit = int(arg.get("lt", 0))
-        except (ValueError, TypeError):
-            elapsed, time_limit = 0, 0
-        self._state.session = LiveSession(
-            name=str(arg.get("n", "")),
-            flag=_FLAG_MAP.get(flag_key, "unknown"),
-            elapsed_us=elapsed,
-            time_limit_us=time_limit,
-        )
-        self._notify()
+                if loop.time() > recheck_at and self._state.session.flag in ("stop", "unknown"):
+                    return  # reconnect → rediscover channel

@@ -203,3 +203,45 @@ class TestCalendarFallback:
         assert len(events) >= 2
         names = [e.name for e in events]
         assert any("Sachsenring" in n for n in names)
+
+
+class TestRealPages:
+    """Parsers against trimmed real pages from euromoto.racing (2026)."""
+
+    @staticmethod
+    def _html(name: str) -> str:
+        from pathlib import Path
+        return (Path(__file__).parent / "fixtures" / name).read_text(encoding="utf-8")
+
+    def test_calendar_page(self):
+        events = _parse_calendar(self._html("termine_strecken.html"))
+        assert [e.slug for e in events] == [
+            "sachsenring", "bruenn", "most", "oschersleben", "assen", "nuerburgring", "hockenheim",
+        ]
+        assert events[1].name == "Brünn" and events[1].country == "CZ"
+
+    def test_rider_cards(self):
+        from custom_components.euromoto.scraper import _parse_rider_entries
+        riders = _parse_rider_entries(self._html("klasse_superbike.html"))
+        assert len(riders) == 17
+        first = riders[0]
+        assert first["number"] == 1
+        assert first["name"] == "Lukas Tulovic"
+        assert first["team"] == "Triple M Racing Ducati Frankfurt"
+        assert first["bike"] == "Ducati Panigale V4R"
+        assert first["nation"] == "DE"
+        assert first["age"] == 26
+        assert first["photo"].endswith(".jpg")
+        # regression: the age "[26]" used to be parsed as a second rider #26
+        numbers = [r["number"] for r in riders]
+        assert len(set(numbers)) == len(numbers)
+        assert all("WOHNORT" not in r["name"] for r in riders)
+
+    def test_track_details_and_timetable(self):
+        from custom_components.euromoto.scraper import _parse_timetable_images
+        html = self._html("strecke_hockenheim.html")
+        details = _parse_track_details(html)
+        assert details["laenge"] == 4.57
+        images = _parse_timetable_images(html)
+        assert len(images) == 3
+        assert images[0].endswith("Timetable_Insta-2026_HHR_Fr.jpg")  # full-size, not -819x1024

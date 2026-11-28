@@ -27,7 +27,6 @@ from .const import (
     TICKETS_URL,
 )
 from .coordinator import EuroMotoCoordinator, EuroMotoData
-from .livetiming import us_to_laptime
 from .scraper import TrackEvent
 from .util import now_local, series_name, today_local
 
@@ -75,6 +74,10 @@ async def async_setup_entry(
         entities.append(StandingsSensor(coordinator, cls))
         entities.append(StartingGridSensor(coordinator, cls))
         entities.append(AllRidersSensor(coordinator, cls))
+        entities.append(RaceResultSensor(coordinator, cls, "race1"))
+        entities.append(RaceResultSensor(coordinator, cls, "race2"))
+        entities.append(QualifyingSensor(coordinator, cls))
+        entities.append(LatestSessionSensor(coordinator, cls))
         for pos in range(1, DRIVER_SENSOR_COUNT + 1):
             entities.append(DriverPositionSensor(coordinator, cls, pos))
 
@@ -281,39 +284,59 @@ class AllRidersSensor(_EuroMotoSensor):
     def _standings(self) -> list[dict[str, Any]]:
         return self.coordinator.data.standings.get(self._cls, [])
 
+    def _roster(self) -> list[dict[str, Any]]:
+        """Rider pages (photo/team/hometown) merged with standings (pos/points)."""
+        standings = {r.get("number"): r for r in self._standings}
+        entries = [
+            e for e in self.coordinator.data.rider_entries
+            if e.get("class") == self._cls and e.get("number") is not None
+        ]
+        riders: list[dict[str, Any]] = []
+        seen: set = set()
+        for e in entries:
+            st = standings.get(e["number"], {})
+            seen.add(e["number"])
+            nation = st.get("nation") or e.get("nation")
+            riders.append({
+                "pos": st.get("pos"),
+                "number": e["number"],
+                "name": e.get("name") or st.get("name"),
+                "nation": nation,
+                "flag": _flag(nation) or st.get("flag", ""),
+                "bike": e.get("bike") or st.get("bike"),
+                "team": e.get("team") or st.get("team"),
+                "points": st.get("points"),
+                "age": e.get("age"),
+                "hometown": e.get("hometown"),
+                "photo": e.get("photo"),
+            })
+        for st in self._standings:  # guest/wildcard riders not on the rider pages
+            if st.get("number") in seen:
+                continue
+            riders.append({
+                "pos": st.get("pos"), "number": st.get("number"), "name": st.get("name"),
+                "nation": st.get("nation"), "flag": st.get("flag") or _flag(st.get("nation")),
+                "bike": st.get("bike"), "team": st.get("team"), "points": st.get("points"),
+            })
+        riders.sort(key=lambda r: (r["pos"] is None, r["pos"] or 0, str(r["number"])))
+        return riders
+
     @property
     def native_value(self) -> int:
-        return len(self._standings)
+        return len(self._roster())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        team_lookup: dict[int, str] = {
-            e["number"]: e.get("team", "")
-            for e in self.coordinator.data.rider_entries
-            if e.get("number") and e.get("class") == self._cls
-        }
-        riders = [
-            {
-                "pos": r.get("pos"),
-                "number": r.get("number"),
-                "name": r.get("name"),
-                "nation": r.get("nation"),
-                "flag": _flag(r.get("nation")),
-                "bike": r.get("bike"),
-                "team": team_lookup.get(r.get("number"), ""),
-                "points": r.get("points"),
-            }
-            for r in self._standings
-        ]
-        bikes: dict[str, list[str]] = {}
-        for r in self._standings:
-            bike = r.get("bike") or "Unbekannt"
-            bikes.setdefault(bike, []).append(r.get("name") or "")
+        riders = self._roster()
+        bikes: dict[str, int] = {}
+        for r in riders:
+            brand = (r.get("bike") or "Unbekannt").split()[0]
+            bikes[brand] = bikes.get(brand, 0) + 1
         return {
             "class": self._cls,
             "rider_count": len(riders),
             "riders": riders,
-            "bikes_overview": {k: len(v) for k, v in sorted(bikes.items())},
+            "bikes_overview": dict(sorted(bikes.items())),
         }
 
 
@@ -385,7 +408,16 @@ class StartingGridSensor(_EuroMotoSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"class": self._cls, "season": self.coordinator.data.season, "grid": self._grid}
+        info = self.coordinator.data.grid_info.get(self._cls, {})
+        return {
+            "class": self._cls,
+            "season": info.get("season", self.coordinator.data.season),
+            "event": info.get("event"),
+            "round": info.get("round"),
+            "race": info.get("race"),
+            "pdf_url": info.get("pdf_url"),
+            "grid": self._grid,
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -448,8 +480,174 @@ class FavoriteRiderSensor(_EuroMotoSensor):
         }
         if e.get("position_source") == "grid":
             attrs["position_source"] = "Startaufstellung (Qualifikation)"
-            attrs["best_time"] = e.get("best_time")
+        data = self.coordinator.data
+        entry = next(
+            (r for r in data.rider_entries if r.get("number") == self._rider_number), {}
+        )
+        for k in ("photo", "age", "hometown"):
+            if entry.get(k):
+                attrs[k] = entry[k]
+        if not attrs.get("team") and entry.get("team"):
+            attrs["team"] = entry["team"]
+        # Latest race results and grid slot of this rider
+        races = {}
+        for race, res in data.race_results.get(cls, {}).items():
+            row = next((r for r in res.get("rows", []) if r.get("number") == self._rider_number), None)
+            if row:
+                races[race] = {
+                    "event": res.get("event"),
+                    "pos": row.get("pos"),
+                    "status": row.get("status"),
+                    "points": row.get("points"),
+                    "best_time": row.get("best_time"),
+                }
+        if races:
+            attrs["last_races"] = races
+        slot = next((r for r in data.grid.get(cls, []) if r.get("number") == self._rider_number), None)
+        if slot:
+            attrs["grid_position"] = slot.get("grid_pos")
+        live = data.live_timing
+        if live and live.connected:
+            row = next((r for r in live.rows if r.number == str(self._rider_number)), None)
+            if row:
+                attrs["live"] = {
+                    "position": row.position, "gap": row.gap, "last_lap": row.last_lap,
+                    "best_lap": row.best_lap, "laps": row.laps, "session": live.session.name,
+                }
         return attrs
+
+
+# ---------------------------------------------------------------------------
+# Race results / Qualifying / Latest session (auto-discovered result PDFs)
+# ---------------------------------------------------------------------------
+
+def _rows_attr(rows: list[dict[str, Any]], limit: int | None = None) -> list[dict[str, Any]]:
+    keep = ("pos", "status", "number", "name", "flag", "nation", "bike", "team",
+            "laps", "gap", "diff", "best_time", "points", "q1", "q2")
+    out = [{k: r[k] for k in keep if r.get(k) not in (None, "")} for r in rows]
+    return out[:limit] if limit else out
+
+
+class RaceResultSensor(_EuroMotoSensor):
+    """Winner of the latest Race 1 / Race 2 of a class, full classification as attribute."""
+
+    _attr_icon = "mdi:podium-gold"
+
+    def __init__(self, coordinator: EuroMotoCoordinator, cls: str, race: str) -> None:
+        short = _CLASS_SHORT.get(cls, cls.lower())
+        super().__init__(coordinator, f"{short}_{race}")
+        self._cls = cls
+        self._race = race
+        self._attr_name = f"IDM {short.upper()} {race.replace('race', 'Race ')}"
+
+    @property
+    def _res(self) -> dict[str, Any]:
+        return self.coordinator.data.race_results.get(self._cls, {}).get(self._race, {})
+
+    @property
+    def native_value(self) -> str | None:
+        rows = self._res.get("rows") or []
+        return rows[0].get("name") if rows else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        res = self._res
+        if not res:
+            return {"class": self._cls, "race": self._race}
+        rows = res.get("rows") or []
+        return {
+            "class": self._cls,
+            "race": self._race,
+            "event": res.get("event"),
+            "round": res.get("round"),
+            "season": res.get("season"),
+            "date": res.get("date"),
+            "start_time": res.get("time"),
+            "laps": res.get("laps"),
+            "winning_margin": res.get("winning_margin"),
+            "avg_speed_kmh": res.get("avg_speed_kmh"),
+            "fastest_lap": res.get("fastest_lap"),
+            "podium": _rows_attr([r for r in rows if r.get("pos") in (1, 2, 3)]),
+            "results": _rows_attr(rows),
+            "announcements": res.get("announcements", []),
+            "pdf_url": res.get("pdf_url"),
+        }
+
+
+class QualifyingSensor(_EuroMotoSensor):
+    """Pole sitter of the latest qualifying/Superpole, full order as attribute."""
+
+    _attr_icon = "mdi:timer-outline"
+
+    def __init__(self, coordinator: EuroMotoCoordinator, cls: str) -> None:
+        short = _CLASS_SHORT.get(cls, cls.lower())
+        super().__init__(coordinator, f"{short}_qualifying")
+        self._cls = cls
+        self._attr_name = f"IDM {short.upper()} Qualifying"
+
+    @property
+    def _q(self) -> dict[str, Any]:
+        return self.coordinator.data.qualifying.get(self._cls, {})
+
+    @property
+    def native_value(self) -> str | None:
+        rows = self._q.get("rows") or []
+        return rows[0].get("name") if rows else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        q = self._q
+        if not q:
+            return {"class": self._cls}
+        rows = q.get("rows") or []
+        return {
+            "class": self._cls,
+            "session": q.get("session_label"),
+            "event": q.get("event"),
+            "round": q.get("round"),
+            "season": q.get("season"),
+            "date": q.get("date"),
+            "pole_time": rows[0].get("best_time") if rows else None,
+            "results": _rows_attr(rows),
+            "pdf_url": q.get("pdf_url"),
+        }
+
+
+class LatestSessionSensor(_EuroMotoSensor):
+    """Most recently published session of the weekend (FP, Q, Superpole, Warm-up, Race)."""
+
+    _attr_icon = "mdi:clipboard-list-outline"
+
+    def __init__(self, coordinator: EuroMotoCoordinator, cls: str) -> None:
+        short = _CLASS_SHORT.get(cls, cls.lower())
+        super().__init__(coordinator, f"{short}_last_session")
+        self._cls = cls
+        self._attr_name = f"IDM {short.upper()} Last Session"
+
+    @property
+    def _s(self) -> dict[str, Any]:
+        return self.coordinator.data.latest_session.get(self._cls, {})
+
+    @property
+    def native_value(self) -> str | None:
+        return self._s.get("session_label")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        sess = self._s
+        if not sess:
+            return {"class": self._cls}
+        rows = sess.get("rows") or []
+        return {
+            "class": self._cls,
+            "event": sess.get("event"),
+            "round": sess.get("round"),
+            "date": sess.get("date"),
+            "start_time": sess.get("time"),
+            "leader": rows[0].get("name") if rows else None,
+            "top10": _rows_attr(rows, 10),
+            "pdf_url": sess.get("pdf_url"),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -665,6 +863,8 @@ class WeekendScheduleSensor(_MinuteTickMixin, _EuroMotoSensor):
             # "fallback" = timetable copied from an earlier event, NOT the
             # published one for this weekend – times are indicative only.
             "schedule_source": self.coordinator.data.schedule_source,
+            # Official timetable images (euromoto.racing publishes them as JPGs)
+            "timetable_images": self.coordinator.data.timetable_images,
             "schedule_provisional": self.coordinator.data.schedule_source == "fallback",
             "next_session": _next_session(schedule, start) if start else None,
             "friday": [_format(s) for s in _sessions_for_day(schedule, "friday")],
@@ -680,8 +880,8 @@ class WeekendScheduleSensor(_MinuteTickMixin, _EuroMotoSensor):
 
 _FLAG_ICON = {
     "green": "🟢", "yellow": "🟡", "red": "🔴",
-    "safety_car": "🚗", "vsc": "🐢", "chequered": "🏁",
-    "warmup": "🟠", "unknown": "⚫",
+    "safety_car": "🚗", "vsc": "🐢", "chequered": "🏁", "finish": "🏁",
+    "warmup": "🟠", "stop": "⏹️", "unknown": "⚫",
 }
 
 
@@ -724,20 +924,32 @@ class LiveSessionSensor(_EuroMotoSensor):
         lt = self.coordinator.data.live_timing
         if not lt or not lt.connected or not lt.session.name:
             return None
-        return lt.session.name
+        s = lt.session
+        return f"{s.group} – {s.name}" if s.group else s.name
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         lt = self.coordinator.data.live_timing
         if not lt or not lt.connected:
-            return {}
+            return {"connected": False, "channel": lt.channel if lt else None,
+                    "error": lt.error if lt else None}
         s = lt.session
-        elapsed_s = s.elapsed_us // 1_000_000
-        elapsed_str = f"{elapsed_s // 60}:{elapsed_s % 60:02d}" if elapsed_s else ""
         return {
+            "connected": True,
+            "channel": lt.channel,
+            "event": s.event,
+            "track": s.track,
+            "class": s.group,
+            "session": s.name,
             "flag": s.flag,
             "flag_icon": _FLAG_ICON.get(s.flag, "⚫"),
-            "elapsed": elapsed_str,
+            "time_of_day": s.time_of_day,
+            "race_time": s.race_time,
+            "time_to_go": s.time_to_go,
+            "laps": s.laps,
+            "laps_to_go": s.laps_to_go,
+            "best_lap": s.best_lap,
+            "best_lap_by": s.best_lap_by,
             "riders_on_track": sum(1 for r in lt.rows if r.status == "racing"),
         }
 
@@ -752,7 +964,7 @@ class LiveLeaderboardSensor(_EuroMotoSensor):
     @property
     def native_value(self) -> str | None:
         lt = self.coordinator.data.live_timing
-        if not lt or not lt.rows:
+        if not lt or not lt.connected or not lt.rows:
             return None
         leader = lt.rows[0]
         return f"P1: #{leader.number} {leader.name}" if leader.name else f"P1: #{leader.number}"
@@ -765,20 +977,26 @@ class LiveLeaderboardSensor(_EuroMotoSensor):
         return {
             "connected": lt.connected,
             "session": lt.session.name,
+            "class": lt.session.group,
             "flag": lt.session.flag,
             "flag_icon": _FLAG_ICON.get(lt.session.flag, "⚫"),
+            "laps_to_go": lt.session.laps_to_go,
+            "time_to_go": lt.session.time_to_go,
             "leaderboard": [
                 {
                     "pos": r.position,
                     "number": r.number,
                     "name": r.name,
                     "class": r.cls,
+                    "laps": r.laps,
                     "gap": r.gap,
-                    "last_lap": us_to_laptime(r.last_lap_us),
-                    "best_lap": us_to_laptime(r.best_lap_us),
+                    "diff": r.diff,
+                    "last_lap": r.last_lap,
+                    "best_lap": r.best_lap,
+                    "sectors": r.sectors,
                     "status": r.status,
                 }
-                for r in lt.rows[:20]
+                for r in lt.rows[:30]
             ],
         }
 
