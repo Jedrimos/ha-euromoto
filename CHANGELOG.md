@@ -9,6 +9,12 @@ passenden Abschnitt hier.
 
 ---
 
+## [0.4.2] – 2026-12-08
+
+### Behoben
+
+- Kalenderabfragen behandeln Zeitfenstergrenzen korrekt. Angrenzende Abfragen liefern keine doppelten Rennwochenenden oder Sessions an der Grenze.
+
 ## [0.4.0] – 2026-11-28
 
 Fit für die IDM-Saison 2027. Alle Datenquellen wurden gegen die echten Seiten geprüft
