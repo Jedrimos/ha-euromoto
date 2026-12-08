@@ -9,7 +9,7 @@ passenden Abschnitt hier.
 
 ---
 
-## [0.4.1] – 2026-12-08
+## [0.4.2] – 2026-12-08
 
 ### Behoben
 
