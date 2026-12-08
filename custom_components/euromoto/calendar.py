@@ -1,7 +1,7 @@
 """Calendar platform for Euro Moto race weekends."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
@@ -169,8 +169,6 @@ class EuroMotoCalendar(CoordinatorEntity[EuroMotoCoordinator], CalendarEntity):
         if not data:
             return result
         today = today_local()
-        start_d = start_date.date()
-        end_d = end_date.date()
 
         # Round numbers are per season
         rounds: dict[int, int] = {}
@@ -184,7 +182,11 @@ class EuroMotoCalendar(CoordinatorEntity[EuroMotoCoordinator], CalendarEntity):
         for ev in data.all_events:
             round_num = rounds[id(ev)]
             # All-day overview for the weekend (exclusive end)
-            if ev.date_end.date() + timedelta(days=1) > start_d and ev.date_start.date() <= end_d:
+            weekend_start = datetime.combine(ev.date_start.date(), time.min, start_date.tzinfo)
+            weekend_end = datetime.combine(
+                ev.date_end.date() + timedelta(days=1), time.min, start_date.tzinfo
+            )
+            if weekend_end > start_date and weekend_start < end_date:
                 result.append(_to_calendar_event(ev, round_num))
 
             # Individual sessions only for the current/next weekend - the only
@@ -199,7 +201,7 @@ class EuroMotoCalendar(CoordinatorEntity[EuroMotoCoordinator], CalendarEntity):
                 cal_ev = _session_to_calendar_event(ev, session, round_num, provisional)
                 if cal_ev is None:
                     continue
-                if cal_ev.end >= start_date and cal_ev.start <= end_date:
+                if cal_ev.end > start_date and cal_ev.start < end_date:
                     result.append(cal_ev)
 
         return result
